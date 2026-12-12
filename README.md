@@ -20,6 +20,7 @@ Each step adds one concept, and leaves the repo working.
   <tr><td align="center">4</td><td align="center"><a href="#enforce">Enforce</a></td><td align="center">the same rules switched to Deny: bad pods are rejected</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/3">#3</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/16">#16</a></td></tr>
   <tr><td align="center">5</td><td align="center"><a href="#pod-security-baseline">Pod Security baseline</a></td><td align="center">the 12 baseline checks, from the Kyverno policy library</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/4">#4</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/17">#17</a></td></tr>
   <tr><td align="center">6</td><td align="center"><a href="#exceptions">Exceptions</a></td><td align="center">one workload allowed to skip one check, read-only</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/5">#5</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/18">#18</a></td></tr>
+  <tr><td align="center">7</td><td align="center">Changing resources</td><td align="center"><a href="#mutate-safe-defaults">Mutate</a></td><td align="center">safe security defaults, filled in when missing</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/6">#6</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/19">#19</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -61,6 +62,7 @@ library's closest equivalent.
   - `policy-reporter.yaml`: Policy Reporter, a web UI for the reports
 - `policies/`: the Kyverno policies
   - `pod-security/`: the Pod Security baseline, copied from the policy library
+  - `mutate/`: mutating policies
 - `exceptions/`: PolicyExceptions, which exempt one workload from one policy
 - `examples/`: sample resources that follow or break the policies
 
@@ -287,11 +289,13 @@ to a pod that passed every check. The library's policies match that subresource 
 
 ```sh
 kubectl debug -it -n demo good --image=busybox:1.37 --profile=general -- sh    # rejected: adds SYS_PTRACE
-kubectl debug -it -n demo good --image=busybox:1.37 --profile=baseline -- sh   # allowed
+kubectl debug -it -n demo good --image=busybox:1.37 --profile=baseline \
+  --custom=examples/kubectl-debug/nonroot.yaml -- sh                         # allowed
 ```
 
 `--profile` is a kubectl feature: kubectl fills in the debug container's `securityContext` on
-your machine, and Kyverno only sees the result.
+your machine, and Kyverno only sees the result. `--custom` merges in a partial container spec;
+here it runs the container as `nobody`, because [Mutate](#mutate-safe-defaults) makes pods non-root.
 
 **One more permission, for the reports.** Kyverno has separate controllers: the admission
 controller allows or rejects requests, and the reports controller writes the PolicyReports.
@@ -373,6 +377,51 @@ disallow-host-path skip rule is skipped due to policy exception: policy-exceptio
 inside the policy hides the exemption in a CEL expression. Nobody reviews it, it never expires,
 and the reports show a plain `pass`. An exception keeps the policy the same for everyone and
 makes every exemption explicit.
+
+## Mutate: safe defaults
+
+Validation tells people what's wrong. Mutation fixes it for them: a `MutatingPolicy` changes
+the resource on its way in, before validation runs, whoever sends it.
+
+[`add-default-security-context`](policies/mutate/add-default-security-context.yaml) adds, when
+they aren't set, `runAsNonRoot: true` on the pod and `allowPrivilegeEscalation: false` on each
+container. It uses `ApplyConfiguration` (the same merge as `kubectl apply --server-side`), and
+only touches what's missing. A value the pod sets itself is never overwritten.
+
+```sh
+kubectl apply -R -f policies/
+kubectl delete pod good -n demo                # it was created before this policy existed
+kubectl apply -f examples/pod-good.yaml
+kubectl get pod good -n demo -o json \
+  | jq -c '{pod: .spec.securityContext, container: .spec.containers[0].securityContext}'
+```
+
+```text
+{"pod":{"runAsNonRoot":true},"container":{"allowPrivilegeEscalation":false}}
+```
+
+Things to know:
+
+- **Safe defaults can break images.** The examples use `nginxinc/nginx-unprivileged`, because
+  the plain `nginx` image runs as root. With `runAsNonRoot: true` the pod is admitted, but the
+  container never starts:
+
+  ```text
+  CreateContainerConfigError: container has runAsNonRoot and image will run as root
+  ```
+
+  That's also why the log collector (busybox) sets `runAsUser: 65534`.
+- **Autogen is off for this policy.** In v1.20 the Deployment copies that autogen makes of an
+  `ApplyConfiguration` mutation fail to compile, and the webhook then rejects *every*
+  Deployment. With autogen off, pods that a Deployment creates are still mutated when they're
+  created, so the security defaults apply everywhere.
+- **Privileged containers are left alone.** Kubernetes rejects `privileged: true` combined with
+  `allowPrivilegeEscalation: false` as invalid. Adding it would get a privileged pod rejected by
+  the API server with a confusing error, before `disallow-privileged-containers` can reject it
+  with a clear one.
+
+The policy library's version of the security defaults:
+[`add-default-securitycontext`](https://github.com/kyverno/policies/tree/39ad3ce/other-mpol/add-default-securitycontext).
 
 ## Clean up
 
