@@ -1,0 +1,28 @@
+# The mutating policy: what it adds, that it keeps what a pod sets itself, and that it leaves
+# privileged containers alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: mutate
+policies:
+  - ../../policies/mutate/add-default-security-context.yaml
+resources:
+  - ../../examples/pod-good.yaml
+  - pod-own-values.yaml
+  - ../../examples/pod-security/pod-privileged.yaml
+results:
+  - policy: add-default-security-context
+    kind: Pod
+    resources: [good]
+    patchedResources: pod-good-patched.yaml
+    result: pass
+  - policy: add-default-security-context
+    kind: Pod
+    resources: [own-values]
+    patchedResources: pod-own-values.yaml # unchanged
+    result: pass
+  - policy: add-default-security-context
+    kind: Pod
+    resources: [privileged]
+    patchedResources: pod-privileged-patched.yaml # no allowPrivilegeEscalation on a privileged container
+    result: pass

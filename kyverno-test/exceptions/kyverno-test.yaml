@@ -1,0 +1,23 @@
+# The log collector's exception skips disallow-host-path, but only for that pod,
+# only with a read-only mount.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: exceptions
+policies:
+  - ../../policies/pod-security/disallow-host-path.yaml
+exceptions:
+  - ../../exceptions/log-collector-host-path.yaml
+resources:
+  - ../../examples/pod-log-collector.yaml
+  - pod-other-collector.yaml
+  - pod-log-collector-writable.yaml
+results:
+  - policy: disallow-host-path
+    kind: Pod
+    resources: [log-collector]
+    result: skip
+  - policy: disallow-host-path
+    kind: Pod
+    resources: [other-collector, log-collector-writable]
+    result: fail

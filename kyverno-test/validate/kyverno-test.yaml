@@ -1,0 +1,29 @@
+# The two policies from "Enforce", tested against the example pods.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: validate
+policies:
+  - ../../policies/disallow-latest-tag.yaml
+  - ../../policies/require-limits.yaml
+resources:
+  - ../../examples/pod-good.yaml
+  - ../../examples/pod-latest-tag.yaml
+  - ../../examples/pod-no-limits.yaml
+results:
+  - policy: disallow-latest-tag
+    kind: Pod
+    resources: [good, no-limits]
+    result: pass
+  - policy: disallow-latest-tag
+    kind: Pod
+    resources: [latest-tag]
+    result: fail
+  - policy: require-limits
+    kind: Pod
+    resources: [good, latest-tag]
+    result: pass
+  - policy: require-limits
+    kind: Pod
+    resources: [no-limits]
+    result: fail

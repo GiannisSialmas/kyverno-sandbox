@@ -1,0 +1,28 @@
+# Like examples/pod-log-collector.yaml, but the hostPath mount is writable.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: log-collector-writable
+  namespace: demo
+  labels:
+    app: log-collector
+spec:
+  securityContext:
+    runAsUser: 65534 # nobody: busybox runs as root by default, which runAsNonRoot blocks
+  containers:
+    - name: collector
+      image: busybox:1.37
+      # trap: sh runs as PID 1, which ignores SIGTERM unless it handles it, so deleting the pod would hang
+      command: [sh, -c, "trap 'exit 0' TERM; tail -F /host/var/log/*.log & wait"]
+      volumeMounts:
+        - name: host-logs
+          mountPath: /host/var/log
+          readOnly: false
+      resources:
+        limits:
+          cpu: 50m
+          memory: 32Mi
+  volumes:
+    - name: host-logs
+      hostPath:
+        path: /var/log

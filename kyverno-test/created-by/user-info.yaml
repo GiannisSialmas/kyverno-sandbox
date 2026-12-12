@@ -1,0 +1,8 @@
+# The user the CLI pretends sent the request (no cluster, so no real user).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: alice
+userInfo:
+  username: alice@example.com
+  groups: [developers]
