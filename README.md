@@ -15,9 +15,10 @@ Each step adds one concept, and leaves the repo working.
 <table>
   <tr><th align="center">#</th><th align="center">Phase</th><th align="center">Step</th><th align="center">Adds</th><th align="center">Issue</th><th align="center">PR</th></tr>
   <tr><td align="center">1</td><td align="center">Foundation</td><td align="center"><a href="#run-it">Run it</a></td><td align="center">a local k3d cluster with Kyverno installed via Helm</td><td align="center">–</td><td align="center">–</td></tr>
-  <tr><td align="center">2</td><td align="center" valign="middle" rowspan="3">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
+  <tr><td align="center">2</td><td align="center" valign="middle" rowspan="4">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
   <tr><td align="center">3</td><td align="center"><a href="#see-the-reports-in-a-ui">See the reports in a UI</a></td><td align="center">Policy Reporter, a web UI for the PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/2">#2</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/15">#15</a></td></tr>
   <tr><td align="center">4</td><td align="center"><a href="#enforce">Enforce</a></td><td align="center">the same rules switched to Deny: bad pods are rejected</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/3">#3</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/16">#16</a></td></tr>
+  <tr><td align="center">5</td><td align="center"><a href="#pod-security-baseline">Pod Security baseline</a></td><td align="center">the 12 baseline checks, from the Kyverno policy library</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/4">#4</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/17">#17</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -55,9 +56,10 @@ library's closest equivalent.
 
 - `k3d.yaml`: the local cluster (1 server, 1 agent)
 - `helm/`: Helm values
-  - `kyverno.yaml`: Kyverno
+  - `kyverno.yaml`: Kyverno, including extra permissions for its controllers
   - `policy-reporter.yaml`: Policy Reporter, a web UI for the reports
 - `policies/`: the Kyverno policies
+  - `pod-security/`: the Pod Security baseline, copied from the policy library
 - `examples/`: sample resources that follow or break the policies
 
 ## Prerequisites
@@ -219,6 +221,101 @@ creating a ReplicaSet that then fails to make pods:
 ```sh
 kubectl create deployment web -n demo --image=nginx:latest   # rejected, 2 messages
 ```
+
+## Pod Security baseline
+
+**Who defines it?** The [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+are an official part of Kubernetes, maintained by its security group (SIG Auth). They define
+three levels: **privileged** (no restrictions), **baseline** (blocks the known ways for a container
+to break out to the node) and **restricted** (also enforces hardening best practices). Kyverno
+doesn't define them: the Kyverno policy library implements them as ready-made policies, and so
+does Kubernetes' own Pod Security Admission (see the end of this section).
+
+Rather than writing those checks by hand, [`policies/pod-security/`](policies/pod-security/)
+uses the [policy library's baseline set](https://github.com/kyverno/policies/tree/39ad3ce/pod-security-vpol/baseline): all 12 checks, one
+policy per check.
+
+| Policy | Rejects |
+|---|---|
+| [`disallow-privileged-containers`](policies/pod-security/disallow-privileged-containers.yaml) | `privileged: true` |
+| [`disallow-host-namespaces`](policies/pod-security/disallow-host-namespaces.yaml) | `hostNetwork`, `hostPID` or `hostIPC` |
+| [`disallow-host-path`](policies/pod-security/disallow-host-path.yaml) | `hostPath` volumes |
+| [`disallow-host-ports`](policies/pod-security/disallow-host-ports.yaml) | `hostPort` |
+| [`disallow-host-probes`](policies/pod-security/disallow-host-probes.yaml) | probes and lifecycle hooks that set a `host`, e.g. to reach a metadata endpoint |
+| [`disallow-host-process`](policies/pod-security/disallow-host-process.yaml) | Windows HostProcess containers |
+| [`disallow-capabilities`](policies/pod-security/disallow-capabilities.yaml) | added capabilities outside the baseline list (e.g. `NET_ADMIN`, `SYS_ADMIN`) |
+| [`disallow-proc-mount`](policies/pod-security/disallow-proc-mount.yaml) | an unmasked `/proc` mount |
+| [`disallow-selinux`](policies/pod-security/disallow-selinux.yaml) | any `seLinuxOptions` |
+| [`restrict-apparmor-profiles`](policies/pod-security/restrict-apparmor-profiles.yaml) | AppArmor profiles other than the runtime default or a local one |
+| [`restrict-seccomp`](policies/pod-security/restrict-seccomp.yaml) | seccomp `Unconfined` |
+| [`restrict-sysctls`](policies/pod-security/restrict-sysctls.yaml) | sysctls outside the safe set |
+
+The files are copies, pinned to one library commit, with two changes, both marked in the files:
+`Deny` instead of the library's `Audit`, and the `kube-system` and `kyverno` namespaces left
+alone. Copies keep the offline tests and CI reproducible. To update, copy the files again from a
+newer commit, and re-apply the two changes.
+
+```sh
+kubectl apply -R -f policies/
+kubectl apply -f examples/pod-security/   # all five are rejected, each by one policy
+```
+
+The library's policies match Deployments, Jobs and the other controllers directly, instead of
+relying on autogen. They also read `exceptions.allowedValues`, so an exception can allow a
+specific value (e.g. one `hostPath` path) instead of skipping the whole check.
+
+**Why one policy per check?** A `PolicyException` exempts a workload from a whole policy. Small
+policies let you exempt one workload from one check, e.g. only from `disallow-host-path`.
+
+**How the library's policies differ from ours:**
+
+- **No autogen needed.** A policy written for pods only sees Pod objects. Our own policies rely
+  on Kyverno's *autogen*, which quietly adds matching rules for Deployments, Jobs and the other
+  controllers. The library's policies list those kinds themselves, and find the pod spec inside
+  each one. The result is the same: a bad Deployment is rejected before it creates any pod.
+- **Finer exceptions.** Each check also accepts values that an exception lists in
+  `exceptions.allowedValues`. Instead of skipping `disallow-host-path` completely, an exception
+  could allow just one path, e.g. `/var/log`, and the check still runs for everything else.
+
+**`kubectl debug` can't get around them.** `kubectl debug` adds a temporary container to a pod
+that's already running. It doesn't update the pod the normal way: it writes to a separate part
+of the pod's API, the `pods/ephemeralcontainers` subresource. A policy that only matches `pods`
+never sees that request, so `kubectl debug --profile=sysadmin` could add a privileged container
+to a pod that passed every check. The library's policies match that subresource too:
+
+```sh
+kubectl debug -it -n demo good --image=busybox:1.37 --profile=general -- sh    # rejected: adds SYS_PTRACE
+kubectl debug -it -n demo good --image=busybox:1.37 --profile=baseline -- sh   # allowed
+```
+
+`--profile` is a kubectl feature: kubectl fills in the debug container's `securityContext` on
+your machine, and Kyverno only sees the result.
+
+**One more permission, for the reports.** Kyverno has separate controllers: the admission
+controller allows or rejects requests, and the reports controller writes the PolicyReports.
+Before it reports on a policy, the reports controller checks that it's allowed to read
+everything the policy matches. By default it may read pods, but not `pods/ephemeralcontainers`.
+So it marks these policies `READY false` ("missing permissions ... pods/ephemeralcontainers") and
+leaves them out of the reports, while the admission controller still enforces them. That's easy
+to miss. [`helm/kyverno.yaml`](helm/kyverno.yaml) grants the read access, under
+`reportsController.rbac.clusterRole.extraResources`. Because it's part of the Helm install, the
+permission exists before any policy does. That matters: Kyverno only checks permissions again
+when a policy changes.
+
+**Kyverno or Pod Security Admission?** Kubernetes has a built-in admission controller for the
+same standards, stable since v1.25 and on by default. You turn it on per namespace with a label,
+e.g. `pod-security.kubernetes.io/enforce=baseline`, so it's the simplest option. Its modes are
+`enforce` (reject), `warn` (show the user a warning) and `audit` (note the violation in the API
+server's audit log). Compared with Kyverno:
+
+- **Checks:** you choose a level per namespace, not individual checks.
+- **Exemptions:** only by user, RuntimeClass or whole namespace, set in the API server's
+  configuration file, and an exempted request skips every check. Kyverno exempts one workload
+  from one check, with conditions and an end date.
+- **Existing pods:** setting the label lists the pods that already break it as warnings
+  (`kubectl label --dry-run=server` previews this), but nothing keeps an ongoing record.
+  Kyverno's background scans keep the PolicyReports up to date.
+- **Messages:** fixed. Kyverno's come from each policy.
 
 ## Clean up
 

@@ -1,0 +1,19 @@
+# Breaks disallow-capabilities: adds the NET_ADMIN capability.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: net-admin
+  namespace: demo
+  labels:
+    app: web
+spec:
+  containers:
+    - name: web
+      image: nginxinc/nginx-unprivileged:1.27 # runs as a non-root user (uid 101)
+      securityContext:
+        capabilities:
+          add: [NET_ADMIN]
+      resources:
+        limits:
+          cpu: 100m
+          memory: 64Mi
