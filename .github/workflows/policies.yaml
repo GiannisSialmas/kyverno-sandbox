@@ -1,0 +1,47 @@
+# Tests the Kyverno policies on every pull request, so a broken policy can't be merged.
+# The Kyverno CLI is installed as in the README, at the same version.
+name: policies
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  KYVERNO_VERSION: v1.20.0
+  KYVERNO_SHA256: 06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2 # linux_x86_64 tarball
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Kyverno CLI
+        run: |
+          cd "$RUNNER_TEMP"
+          T="kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz"
+          curl -fsSLO "https://github.com/kyverno/kyverno/releases/download/$KYVERNO_VERSION/$T"
+          echo "$KYVERNO_SHA256  $T" | sha256sum --check
+          tar -xzf "$T" kyverno
+          sudo install kyverno /usr/local/bin/kyverno
+          kyverno version
+
+      - name: kyverno test
+        # Each test's expected results (kyverno-test/*/kyverno-test.yaml). Fails if any result differs.
+        run: kyverno test kyverno-test/ --remove-color
+
+      - name: kyverno apply
+        # The examples that should be accepted, against every policy. Fails on any violation.
+        # The verify-images policy only checks images from the local registry, so it's ignored here.
+        run: |
+          kyverno apply policies/ \
+            --exception exceptions/log-collector-host-path.yaml \
+            --resource examples/pod-good.yaml \
+            --resource examples/pod-log-collector.yaml \
+            --remove-color

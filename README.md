@@ -1,5 +1,7 @@
 # kyverno-sandbox
 
+[![policies](https://github.com/GiannisSialmas/kyverno-sandbox/actions/workflows/policies.yaml/badge.svg)](https://github.com/GiannisSialmas/kyverno-sandbox/actions/workflows/policies.yaml)
+
 A sandbox for trying out [Kyverno](https://kyverno.io), the Kubernetes-native policy engine,
 on a local [k3d](https://k3d.io) cluster: validating, mutating and generating resources,
 verifying image signatures, and testing policies as code.
@@ -25,7 +27,8 @@ Each step adds one concept, and leaves the repo working.
   <tr><td align="center">9</td><td align="center"><a href="#generate-namespace-guardrails">Generate</a></td><td align="center">a default-deny NetworkPolicy and a quota for every new namespace</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/8">#8</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/21">#21</a></td></tr>
   <tr><td align="center">10</td><td align="center">Supply chain</td><td align="center"><a href="#verify-image-signatures">Verify image signatures</a></td><td align="center">only images signed with cosign may run</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/9">#9</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/22">#22</a></td></tr>
   <tr><td align="center">11</td><td align="center">Housekeeping</td><td align="center"><a href="#clean-up-stale-resources">Clean up stale resources</a></td><td align="center">finished Jobs and failed pods deleted on a schedule</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/10">#10</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/23">#23</a></td></tr>
-  <tr><td align="center">12</td><td align="center">Testing</td><td align="center"><a href="#test-the-policies-offline">Test offline</a></td><td align="center">unit tests for every policy, with <code>kyverno test</code></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/11">#11</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/24">#24</a></td></tr>
+  <tr><td align="center">12</td><td align="center" valign="middle" rowspan="2">Testing</td><td align="center"><a href="#test-the-policies-offline">Test offline</a></td><td align="center">unit tests for every policy, with <code>kyverno test</code></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/11">#11</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/24">#24</a></td></tr>
+  <tr><td align="center">13</td><td align="center"><a href="#ci">CI</a></td><td align="center">those tests on every pull request</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/12">#12</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/25">#25</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -72,6 +75,7 @@ library's closest equivalent.
   - `verify-images/`: image signature checks
   - `cleanup/`: scheduled cleanup
 - `scripts/sign-image.sh`: pushes a signed and an unsigned test image to the local registry
+- `.github/workflows/policies.yaml`: CI that runs the policy tests on every pull request
 - `kyverno-test/`: offline tests for the policies, run with `kyverno test`
 - `exceptions/`: PolicyExceptions, which exempt one workload from one policy
 - `examples/`: sample resources that follow or break the policies
@@ -729,6 +733,21 @@ registry, whose name only resolves inside the k3d network.
 
 To add a test case: put the resource in `examples/` (or next to the test), list it under
 `resources:`, and add the expected `result` (`pass`, `fail` or `skip`) under `results:`.
+
+## CI
+
+[`.github/workflows/policies.yaml`](.github/workflows/policies.yaml) runs on every pull request
+and every push to `main`, so a broken policy can't be merged. The `test` job takes seconds:
+
+1. **`kyverno test kyverno-test/`**: every test from the section above. Fails if any result differs.
+2. **`kyverno apply policies/`** on the examples that should be accepted (`pod-good`, and
+   `pod-log-collector` with its exception). Fails on any violation.
+   In a real repo, this step would point at the app's manifests, so a manifest that the
+   cluster would reject fails in the pull request, not at deploy time.
+
+CI installs the same Kyverno CLI version as the README, so a test that passes locally passes in
+CI. Everything is pinned: the Kyverno CLI by checksum, and `actions/checkout` by commit SHA. A
+moved tag can't change what runs.
 
 ## Clean up
 
