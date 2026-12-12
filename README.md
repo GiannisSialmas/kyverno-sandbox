@@ -20,8 +20,9 @@ Each step adds one concept, and leaves the repo working.
   <tr><td align="center">4</td><td align="center"><a href="#enforce">Enforce</a></td><td align="center">the same rules switched to Deny: bad pods are rejected</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/3">#3</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/16">#16</a></td></tr>
   <tr><td align="center">5</td><td align="center"><a href="#pod-security-baseline">Pod Security baseline</a></td><td align="center">the 12 baseline checks, from the Kyverno policy library</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/4">#4</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/17">#17</a></td></tr>
   <tr><td align="center">6</td><td align="center"><a href="#exceptions">Exceptions</a></td><td align="center">one workload allowed to skip one check, read-only</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/5">#5</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/18">#18</a></td></tr>
-  <tr><td align="center">7</td><td align="center" valign="middle" rowspan="2">Changing resources</td><td align="center"><a href="#mutate-safe-defaults">Mutate</a></td><td align="center">safe security defaults, filled in when missing</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/6">#6</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/19">#19</a></td></tr>
+  <tr><td align="center">7</td><td align="center" valign="middle" rowspan="3">Changing resources</td><td align="center"><a href="#mutate-safe-defaults">Mutate</a></td><td align="center">safe security defaults, filled in when missing</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/6">#6</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/19">#19</a></td></tr>
   <tr><td align="center">8</td><td align="center"><a href="#record-who-created-a-resource">Record who created a resource</a></td><td align="center">the creator, written into an annotation nobody can change</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/7">#7</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/20">#20</a></td></tr>
+  <tr><td align="center">9</td><td align="center"><a href="#generate-namespace-guardrails">Generate</a></td><td align="center">a default-deny NetworkPolicy and a quota for every new namespace</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/8">#8</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/21">#21</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -64,6 +65,7 @@ library's closest equivalent.
 - `policies/`: the Kyverno policies
   - `pod-security/`: the Pod Security baseline, copied from the policy library
   - `mutate/`: mutating policies
+  - `generate/`: generating policies
 - `exceptions/`: PolicyExceptions, which exempt one workload from one policy
 - `examples/`: sample resources that follow or break the policies
 
@@ -471,9 +473,65 @@ Design choices:
 - **With GitOps it records the tool.** If Argo CD or Flux applies everything, the annotation
   names their service account. The person is then in the git history.
 
+## Generate: namespace guardrails
+
+A `GeneratingPolicy` creates resources when a trigger resource appears.
+[`namespace-guardrails`](policies/generate/namespace-guardrails.yaml) triggers on every new
+namespace (except system ones), and creates:
+
+- `default-deny`: a NetworkPolicy that blocks all traffic in and out of the namespace's pods,
+  until the team adds NetworkPolicies that allow what they need.
+- `default-quota`: a ResourceQuota of 10 pods, 2 CPUs and 2Gi of memory (counted from limits).
+
+```sh
+kubectl apply -R -f policies/
+kubectl create namespace team-a
+kubectl get networkpolicy,resourcequota -n team-a
+```
+
+```text
+NAME                                           POD-SELECTOR   AGE
+networkpolicy.networking.k8s.io/default-deny   <none>         6s
+
+NAME                          REQUEST      LIMIT
+resourcequota/default-quota   pods: 0/10   limits.cpu: 0/2, limits.memory: 0/2Gi
+```
+
+Generated resources carry labels that point back to the policy and the namespace that
+triggered them (`generate.kyverno.io/policy-name`, `generate.kyverno.io/trigger-name`, ...).
+
+**Synchronize** is on, so the generated resources stay as defined:
+
+```sh
+kubectl delete networkpolicy default-deny -n team-a    # comes back within seconds
+kubectl patch resourcequota default-quota -n team-a --type merge -p '{"spec":{"hard":{"pods":"100"}}}'
+kubectl get resourcequota default-quota -n team-a -o jsonpath='{.spec.hard.pods}'   # back to 10
+```
+
+To see the NetworkPolicy work, run the good pod in `team-a` and call it from `demo`:
+
+```sh
+sed 's/namespace: demo/namespace: team-a/' examples/pod-good.yaml | kubectl apply -f -
+IP=$(kubectl get pod good -n team-a -o jsonpath='{.status.podIP}')
+kubectl exec -n demo good -c web -- curl -s -m 3 http://$IP:8080   # fails: blocked
+```
+
+Notes:
+
+- **Only new namespaces.** `generateExisting` is off, so `demo` gets nothing. Turn it on to
+  backfill the namespaces that already exist.
+- **Kyverno needs permission** to create what it generates. Its background controller already
+  may create NetworkPolicies and ResourceQuotas. Other kinds need extra permissions, under
+  `backgroundController.rbac.clusterRole.extraResources` in the Helm values.
+- **Generate vs mutate:** mutation changes the resource being admitted; generation creates
+  *other* resources, and keeps them in sync afterwards.
+
+The policy library's versions: [`add-network-policy`](https://github.com/kyverno/policies/tree/39ad3ce/best-practices-gpol/add-network-policy)
+and [`add-ns-quota`](https://github.com/kyverno/policies/tree/39ad3ce/best-practices-gpol/add-ns-quota).
+
 ## Clean up
 
 ```sh
-kubectl delete namespace demo policy-exceptions   # just the examples
+kubectl delete namespace demo team-a policy-exceptions   # just the examples
 k3d cluster delete kyverno-sandbox
 ```

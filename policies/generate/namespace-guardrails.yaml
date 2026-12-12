@@ -1,0 +1,54 @@
+# Every new namespace starts with the same guardrails:
+# - a default-deny NetworkPolicy: no traffic in or out until a team allows it explicitly
+# - a ResourceQuota: a cap on how much one namespace can use
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: namespace-guardrails
+spec:
+  evaluation:
+    synchronize:
+      enabled: true # edits to the generated resources are undone, and deleted ones come back
+    generateExisting:
+      enabled: false # only new namespaces, not the ones that already exist
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [namespaces]
+  matchConditions:
+    - name: not-a-system-namespace
+      expression: >-
+        !object.metadata.name.startsWith('kube-') &&
+        !(object.metadata.name in ['default', 'kyverno', 'policy-exceptions'])
+  variables:
+    - name: namespace
+      expression: object.metadata.name
+    - name: guardrails
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("networking.k8s.io/v1"),
+            "kind": dyn("NetworkPolicy"),
+            "metadata": dyn({"name": "default-deny"}),
+            "spec": dyn({
+              "podSelector": {},
+              "policyTypes": ["Ingress", "Egress"]
+            })
+          },
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("ResourceQuota"),
+            "metadata": dyn({"name": "default-quota"}),
+            "spec": dyn({
+              "hard": {
+                "pods": "10",
+                "limits.cpu": "2",
+                "limits.memory": "2Gi"
+              }
+            })
+          }
+        ]
+  generate:
+    - expression: generator.Apply(variables.namespace, variables.guardrails)
