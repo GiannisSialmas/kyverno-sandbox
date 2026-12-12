@@ -1,5 +1,5 @@
 # add-created-by writes the requesting user, replacing a fake value. user-info.yaml stands in for
-# the user. protect-created-by needs an UPDATE (old and new object), which this can't test.
+# the user. protect-created-by needs an UPDATE (old and new object), so Chainsaw tests it.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:

@@ -1,0 +1,23 @@
+# A new namespace gets its guardrails, and synchronize brings a deleted one back.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: namespace-guardrails
+spec:
+  steps:
+    - name: generated
+      try:
+        - apply:
+            file: namespace.yaml
+        - assert:
+            file: guardrails-assert.yaml
+    - name: restored after deletion
+      try:
+        - delete:
+            ref:
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              name: default-deny
+              namespace: e2e-guardrails
+        - assert:
+            file: guardrails-assert.yaml

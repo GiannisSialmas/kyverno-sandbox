@@ -1,0 +1,15 @@
+# A pod made by the Deployment: running, with the defaults from add-default-security-context.
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app: web
+spec:
+  securityContext:
+    runAsNonRoot: true
+  containers:
+    - name: web
+      securityContext:
+        allowPrivilegeEscalation: false
+status:
+  phase: Running

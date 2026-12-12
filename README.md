@@ -27,8 +27,9 @@ Each step adds one concept, and leaves the repo working.
   <tr><td align="center">9</td><td align="center"><a href="#generate-namespace-guardrails">Generate</a></td><td align="center">a default-deny NetworkPolicy and a quota for every new namespace</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/8">#8</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/21">#21</a></td></tr>
   <tr><td align="center">10</td><td align="center">Supply chain</td><td align="center"><a href="#verify-image-signatures">Verify image signatures</a></td><td align="center">only images signed with cosign may run</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/9">#9</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/22">#22</a></td></tr>
   <tr><td align="center">11</td><td align="center">Housekeeping</td><td align="center"><a href="#clean-up-stale-resources">Clean up stale resources</a></td><td align="center">finished Jobs and failed pods deleted on a schedule</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/10">#10</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/23">#23</a></td></tr>
-  <tr><td align="center">12</td><td align="center" valign="middle" rowspan="2">Testing</td><td align="center"><a href="#test-the-policies-offline">Test offline</a></td><td align="center">unit tests for every policy, with <code>kyverno test</code></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/11">#11</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/24">#24</a></td></tr>
+  <tr><td align="center">12</td><td align="center" valign="middle" rowspan="3">Testing</td><td align="center"><a href="#test-the-policies-offline">Test offline</a></td><td align="center">unit tests for every policy, with <code>kyverno test</code></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/11">#11</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/24">#24</a></td></tr>
   <tr><td align="center">13</td><td align="center"><a href="#ci">CI</a></td><td align="center">those tests on every pull request</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/12">#12</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/25">#25</a></td></tr>
+  <tr><td align="center">14</td><td align="center"><a href="#end-to-end-tests-with-chainsaw">End-to-end tests</a></td><td align="center">tests against a real cluster, with Chainsaw</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/13">#13</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/26">#26</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -77,18 +78,19 @@ library's closest equivalent.
 - `scripts/sign-image.sh`: pushes a signed and an unsigned test image to the local registry
 - `.github/workflows/policies.yaml`: CI that runs the policy tests on every pull request
 - `kyverno-test/`: offline tests for the policies, run with `kyverno test`
+- `chainsaw/`: end-to-end tests against a real cluster, run with Chainsaw (config in `.chainsaw.yaml`)
 - `exceptions/`: PolicyExceptions, which exempt one workload from one policy
 - `examples/`: sample resources that follow or break the policies
 
 ## Prerequisites
 
 - Docker (with buildx, included in current versions), [k3d](https://k3d.io), `kubectl` and `helm`.
-- The Kyverno CLI and cosign, see [Install the CLIs](#install-the-clis).
+- The Kyverno CLI, Chainsaw and cosign, see [Install the CLIs](#install-the-clis).
 
 ## Install the CLIs
 
-Both are single static binaries. These steps put them in `~/.local/bin` (no root; make sure
-it's on your `PATH`) and check them against the release checksums. The steps are chained
+All three are single static binaries. These steps put them in `~/.local/bin` (no root; make
+sure it's on your `PATH`) and check them against the release checksums. The steps are chained
 with `&&`, so if a download or the checksum check fails, nothing gets installed.
 
 ### Kyverno CLI
@@ -108,6 +110,24 @@ curl -fsSLO "$B/kyverno-cli_${V}_linux_x86_64.tar.gz" -fsSLO "$B/checksums.txt" 
 Use `linux_arm64` on ARM and `darwin_*` on macOS: every build is on the
 [v1.20.0 release page](https://github.com/kyverno/kyverno/releases/tag/v1.20.0). Uninstall with
 `rm ~/.local/bin/kyverno`.
+
+### Chainsaw
+
+Runs the end-to-end tests against the cluster. It's a separate project from the same team, with
+its own releases. v0.2.15:
+
+```sh
+V=v0.2.15; B=https://github.com/kyverno/chainsaw/releases/download/$V
+cd "$(mktemp -d)"
+curl -fsSLO "$B/chainsaw_linux_amd64.tar.gz" -fsSLO "$B/checksums.txt" &&
+  grep " chainsaw_linux_amd64.tar.gz$" checksums.txt | sha256sum -c &&
+  tar -xzf chainsaw_linux_amd64.tar.gz chainsaw &&
+  install -m 0755 chainsaw ~/.local/bin/chainsaw &&
+  chainsaw version
+```
+
+Other builds are on the [v0.2.15 release page](https://github.com/kyverno/chainsaw/releases/tag/v0.2.15).
+Uninstall with `rm ~/.local/bin/chainsaw`.
 
 ### cosign
 
@@ -529,8 +549,8 @@ Design choices:
   names their service account. The person is then in the git history.
 
 The CLI test ([`kyverno-test/created-by`](kyverno-test/created-by/kyverno-test.yaml)) sets the user with a
-`UserInfo` file, since there's no real user offline. It covers the mutation only: the UPDATE
-check needs an old and a new object.
+`UserInfo` file, since there's no real user offline. The UPDATE check needs an old and a new
+object, so the Chainsaw test ([`chainsaw/created-by`](chainsaw/created-by/chainsaw-test.yaml)) covers it.
 
 ## Generate: namespace guardrails
 
@@ -729,7 +749,8 @@ It really doesn't need a cluster: `KUBECONFIG=/dev/null kyverno test kyverno-tes
 Add `--detailed-results` to see every check, or `--fail-only` for just the failures.
 
 Image signatures aren't tested here. The CLI would have to fetch the signatures from the local
-registry, whose name only resolves inside the k3d network.
+registry, whose name only resolves inside the k3d network, so the Chainsaw `signed-images` test
+(below) covers them in the cluster instead.
 
 To add a test case: put the resource in `examples/` (or next to the test), list it under
 `resources:`, and add the expected `result` (`pass`, `fail` or `skip`) under `results:`.
@@ -745,9 +766,54 @@ and every push to `main`, so a broken policy can't be merged. The `test` job tak
    In a real repo, this step would point at the app's manifests, so a manifest that the
    cluster would reject fails in the pull request, not at deploy time.
 
-CI installs the same Kyverno CLI version as the README, so a test that passes locally passes in
-CI. Everything is pinned: the Kyverno CLI by checksum, and `actions/checkout` by commit SHA. A
-moved tag can't change what runs.
+The `e2e` job takes about 8 minutes. It creates the k3d cluster, installs Kyverno, signs the
+test images (with a fresh key each run, which `scripts/sign-image.sh` writes into the policy),
+applies everything, and runs the Chainsaw tests (see the next section).
+
+CI installs the same Kyverno CLI and Chainsaw versions as the README, so a test that passes
+locally passes in CI. Everything is pinned: the Kyverno CLI, Chainsaw and k3d by checksum, and
+`actions/checkout` by commit SHA. A moved tag can't change what runs.
+
+## End-to-end tests with Chainsaw
+
+`kyverno test` checks each policy on its own, offline. It can't see what only happens in a
+cluster: the webhooks running mutation before validation, autogen on Deployments, generated
+resources kept in sync, signatures checked against a registry, or a policy that runs on a
+schedule. [Chainsaw](https://kyverno.github.io/chainsaw/), Kyverno's end-to-end testing tool,
+covers that. Each test applies resources to a real cluster, then **asserts** what the cluster
+should contain, or expects an **error**.
+
+| Test | Checks |
+|---|---|
+| [`deployment-admitted`](chainsaw/deployment-admitted/chainsaw-test.yaml) | a good Deployment is admitted, and its pods run with the mutated securityContext |
+| [`deployment-rejected`](chainsaw/deployment-rejected/chainsaw-test.yaml) | a Deployment with `nginx:latest` is rejected by `disallow-latest-tag` (autogen) |
+| [`namespace-guardrails`](chainsaw/namespace-guardrails/chainsaw-test.yaml) | a new namespace gets its NetworkPolicy and quota, and a deleted NetworkPolicy comes back |
+| [`signed-images`](chainsaw/signed-images/chainsaw-test.yaml) | the signed image runs, and the unsigned one is rejected |
+| [`created-by`](chainsaw/created-by/chainsaw-test.yaml) | the real user replaces a fake value on create, and changing it afterwards is rejected |
+| [`cleanup`](chainsaw/cleanup/chainsaw-test.yaml) | a finished Job is deleted by `delete-finished-jobs` (takes ~6 minutes) |
+
+Each test runs in a fresh namespace, which Chainsaw deletes afterwards.
+[`.chainsaw.yaml`](.chainsaw.yaml) runs the tests in parallel. They need the cluster from "Run it", with the exceptions and policies applied,
+and `scripts/sign-image.sh` done. Chainsaw uses your current kubeconfig context:
+
+```sh
+chainsaw test chainsaw/ --config .chainsaw.yaml
+```
+
+```text
+--- PASS: chainsaw/deployment-rejected (16.90s)
+--- PASS: chainsaw/deployment-admitted (18.24s)
+--- PASS: chainsaw/signed-images (20.49s)
+--- PASS: chainsaw/namespace-guardrails (26.02s)
+--- PASS: chainsaw/created-by (11.78s)
+--- PASS: chainsaw/cleanup (374.56s)
+```
+
+Use `chainsaw/<name>` instead of `chainsaw/` to run just one test.
+
+Unit tests vs end-to-end tests: `kyverno test` is fast and needs nothing, so it covers every
+policy and case. Chainsaw is slow and needs a cluster, so it covers the few things that only
+a cluster can show.
 
 ## Clean up
 

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unsigned
+  labels:
+    app: unsigned
+spec:
+  containers:
+    - name: web
+      image: kyverno-sandbox-registry.localhost:5000/web:unsigned
+      resources:
+        limits:
+          cpu: 50m
+          memory: 32Mi

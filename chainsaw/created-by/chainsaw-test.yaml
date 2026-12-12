@@ -1,0 +1,24 @@
+# add-created-by records the real user, even over a fake value, and protect-created-by
+# rejects any later change to it.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: created-by
+spec:
+  steps:
+    - name: recorded on create
+      try:
+        - apply:
+            file: configmap.yaml
+        - assert:
+            file: configmap-assert.yaml
+    - name: can't be changed afterwards
+      try:
+        - patch:
+            file: configmap-tampered.yaml
+            expect:
+              - check:
+                  ($error != null): true
+                  (contains($error, 'protect-created-by')): true
+        - assert: # still the original value
+            file: configmap-assert.yaml
