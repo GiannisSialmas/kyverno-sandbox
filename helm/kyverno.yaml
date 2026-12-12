@@ -20,3 +20,10 @@ reportsController:
         - apiGroups: [""]
           resources: [pods/ephemeralcontainers]
           verbs: [get, list, watch]
+
+# PolicyExceptions are off by default. Turn them on, but only read them from one namespace,
+# so only people who can write there (e.g. the platform team) can exempt a workload.
+features:
+  policyExceptions:
+    enabled: true
+    namespace: policy-exceptions

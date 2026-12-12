@@ -1,0 +1,26 @@
+# Lets one workload skip one policy: the log collector in `demo` may mount the node's
+# /var/log, so it is exempt from disallow-host-path. Every other policy still applies to it.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: log-collector-host-path
+  namespace: policy-exceptions # the only namespace Kyverno reads exceptions from (Helm values)
+spec:
+  policyRefs:
+    - kind: ValidatingPolicy
+      name: disallow-host-path
+  matchConditions: # which resources the exception covers
+    - name: log-collector-in-demo
+      expression: >-
+        object.metadata.namespace == 'demo' && object.metadata.name == 'log-collector'
+  validations: # compensating control: only granted if every hostPath mount is read-only
+    - expression: >-
+        object.spec.containers.all(c, !has(c.volumeMounts) ||
+          c.volumeMounts.all(m,
+            !object.spec.volumes.exists(v, v.name == m.name && has(v.hostPath)) ||
+            (has(m.readOnly) && m.readOnly)))
+      message: "The log collector may only mount hostPath volumes read-only."
+  properties: # free-form metadata, for whoever reviews the exception
+    reason: Ships node logs to central logging; needs to read /var/log on the node.
+    owner: team-platform
+  expiresAt: "2027-06-30T00:00:00Z" # review it again by then

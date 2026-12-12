@@ -15,10 +15,11 @@ Each step adds one concept, and leaves the repo working.
 <table>
   <tr><th align="center">#</th><th align="center">Phase</th><th align="center">Step</th><th align="center">Adds</th><th align="center">Issue</th><th align="center">PR</th></tr>
   <tr><td align="center">1</td><td align="center">Foundation</td><td align="center"><a href="#run-it">Run it</a></td><td align="center">a local k3d cluster with Kyverno installed via Helm</td><td align="center">–</td><td align="center">–</td></tr>
-  <tr><td align="center">2</td><td align="center" valign="middle" rowspan="4">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
+  <tr><td align="center">2</td><td align="center" valign="middle" rowspan="5">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
   <tr><td align="center">3</td><td align="center"><a href="#see-the-reports-in-a-ui">See the reports in a UI</a></td><td align="center">Policy Reporter, a web UI for the PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/2">#2</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/15">#15</a></td></tr>
   <tr><td align="center">4</td><td align="center"><a href="#enforce">Enforce</a></td><td align="center">the same rules switched to Deny: bad pods are rejected</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/3">#3</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/16">#16</a></td></tr>
   <tr><td align="center">5</td><td align="center"><a href="#pod-security-baseline">Pod Security baseline</a></td><td align="center">the 12 baseline checks, from the Kyverno policy library</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/4">#4</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/17">#17</a></td></tr>
+  <tr><td align="center">6</td><td align="center"><a href="#exceptions">Exceptions</a></td><td align="center">one workload allowed to skip one check, read-only</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/5">#5</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/18">#18</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -60,6 +61,7 @@ library's closest equivalent.
   - `policy-reporter.yaml`: Policy Reporter, a web UI for the reports
 - `policies/`: the Kyverno policies
   - `pod-security/`: the Pod Security baseline, copied from the policy library
+- `exceptions/`: PolicyExceptions, which exempt one workload from one policy
 - `examples/`: sample resources that follow or break the policies
 
 ## Prerequisites
@@ -317,9 +319,64 @@ server's audit log). Compared with Kyverno:
   Kyverno's background scans keep the PolicyReports up to date.
 - **Messages:** fixed. Kyverno's come from each policy.
 
+## Exceptions
+
+Some workloads really need what a policy blocks. A log collector, for example, has to read the
+node's `/var/log` through a `hostPath` volume. Loosening `disallow-host-path` for everyone
+would be the wrong fix. A `PolicyException` exempts **one workload from one policy**, and it
+is a resource of its own, so it can be reviewed, audited and given an end date.
+
+[`exceptions/log-collector-host-path.yaml`](exceptions/log-collector-host-path.yaml):
+
+- `policyRefs`: which policy it skips (`disallow-host-path`, and nothing else).
+- `matchConditions`: which resources it covers (the pod `log-collector` in `demo`).
+- `validations`: a compensating control. It's only granted if every `hostPath` mount is
+  read-only.
+- `properties` and `expiresAt`: why it exists, who owns it, and when to review it.
+
+Exceptions are off by default. [`helm/kyverno.yaml`](helm/kyverno.yaml) turns
+them on, but only reads them from the `policy-exceptions` namespace. Who can create an
+exception then comes down to who can write to that namespace (RBAC), e.g. only the platform team.
+
+```sh
+helm upgrade kyverno kyverno/kyverno --version 3.10.0 -n kyverno -f helm/kyverno.yaml --wait
+kubectl create namespace policy-exceptions
+kubectl apply -f exceptions/
+kubectl apply -f examples/pod-log-collector.yaml   # allowed
+```
+
+What it does *not* allow:
+
+| Change to `examples/pod-log-collector.yaml` | Result |
+|---|---|
+| none | allowed |
+| a different pod name | rejected by `disallow-host-path`: not covered by the exception |
+| `readOnly: false` | rejected: "The log collector may only mount hostPath volumes read-only." |
+| `image: busybox:latest` | rejected by `disallow-latest-tag`: every other policy still applies |
+
+The exception is visible in the reports, as a `skip` instead of a `pass`:
+
+```sh
+kubectl get policyreports -n demo -o wide
+```
+
+```text
+NAME          KIND   NAME            PASS   FAIL   WARN   ERROR   SKIP
+f0d0dee9-...  Pod    log-collector   7      0      0      0       1
+```
+
+```text
+disallow-host-path skip rule is skipped due to policy exception: policy-exceptions/log-collector-host-path
+```
+
+**Why not just edit the policy?** A condition like `object.metadata.name != 'log-collector'`
+inside the policy hides the exemption in a CEL expression. Nobody reviews it, it never expires,
+and the reports show a plain `pass`. An exception keeps the policy the same for everyone and
+makes every exemption explicit.
+
 ## Clean up
 
 ```sh
-kubectl delete namespace demo   # just the examples
+kubectl delete namespace demo policy-exceptions   # just the examples
 k3d cluster delete kyverno-sandbox
 ```
