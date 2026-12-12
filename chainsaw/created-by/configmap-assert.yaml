@@ -1,0 +1,7 @@
+# k3d's kubeconfig signs in as system:admin, locally and in CI.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+  annotations:
+    kyverno-sandbox/created-by: system:admin

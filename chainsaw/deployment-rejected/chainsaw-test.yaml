@@ -1,0 +1,17 @@
+# Autogen: the pod rules also cover Deployments, so a bad one is rejected straight away,
+# instead of creating a ReplicaSet that can't make pods.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: deployment-rejected
+spec:
+  steps:
+    - try:
+        - apply:
+            file: deployment-latest.yaml
+            expect:
+              - check:
+                  ($error != null): true
+                  (contains($error, 'disallow-latest-tag')): true
+        - error: # and it really isn't there
+            file: deployment-latest.yaml

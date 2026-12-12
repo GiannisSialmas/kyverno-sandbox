@@ -1,0 +1,24 @@
+# Needs scripts/sign-image.sh first. The webhook checks the signature against the real registry.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: signed-images
+spec:
+  steps:
+    - try:
+        - apply:
+            file: pod-signed.yaml
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: signed
+              status:
+                phase: Running
+        - apply:
+            file: pod-unsigned.yaml
+            expect:
+              - check:
+                  ($error != null): true
+                  (contains($error, 'no signatures found')): true

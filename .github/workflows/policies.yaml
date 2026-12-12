@@ -1,5 +1,7 @@
-# Tests the Kyverno policies on every pull request, so a broken policy can't be merged.
-# The Kyverno CLI is installed as in the README, at the same version.
+# Tests the Kyverno policies on every pull request, so a broken policy can't be merged:
+# - test: offline unit tests with the Kyverno CLI (seconds)
+# - e2e:  Chainsaw tests against a real k3d cluster with Kyverno installed (~8 minutes)
+# The Kyverno CLI, Chainsaw and cosign are installed as in the README, at the same versions.
 name: policies
 
 on:
@@ -13,6 +15,12 @@ permissions:
 env:
   KYVERNO_VERSION: v1.20.0
   KYVERNO_SHA256: 06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2 # linux_x86_64 tarball
+  CHAINSAW_VERSION: v0.2.15
+  CHAINSAW_SHA256: 295d226c89f126c0a97775d364be149f47a810c8a3f9829ee410583d0c1abe3c # linux_amd64 tarball
+  COSIGN_VERSION: v3.1.4
+  COSIGN_SHA256: 424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa # cosign-linux-amd64
+  K3D_VERSION: v5.9.0
+  K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0 # k3d-linux-amd64
 
 jobs:
   test:
@@ -45,3 +53,57 @@ jobs:
             --resource examples/pod-good.yaml \
             --resource examples/pod-log-collector.yaml \
             --remove-color
+
+  e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install k3d
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o k3d "https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-amd64"
+          echo "$K3D_SHA256  k3d" | sha256sum --check
+          sudo install k3d /usr/local/bin/k3d
+
+      - name: Install Chainsaw
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/kyverno/chainsaw/releases/download/$CHAINSAW_VERSION/chainsaw_linux_amd64.tar.gz"
+          echo "$CHAINSAW_SHA256  chainsaw_linux_amd64.tar.gz" | sha256sum --check
+          tar -xzf chainsaw_linux_amd64.tar.gz chainsaw
+          sudo install chainsaw /usr/local/bin/chainsaw
+          chainsaw version
+
+      - name: Install cosign
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  cosign-linux-amd64" | sha256sum --check
+          sudo install cosign-linux-amd64 /usr/local/bin/cosign
+          cosign version
+
+      - name: Create the cluster and install Kyverno
+        # The same steps as "Run it" in the README.
+        run: |
+          k3d cluster create --config k3d.yaml --wait
+          helm repo add kyverno https://kyverno.github.io/kyverno/
+          helm install kyverno kyverno/kyverno --version 3.10.0 \
+            -n kyverno --create-namespace -f helm/kyverno.yaml --wait
+
+      - name: Sign the test images
+        # Makes a fresh key pair for this run, and writes its public key into the policy.
+        run: scripts/sign-image.sh
+
+      - name: Apply the policies
+        run: |
+          kubectl create namespace policy-exceptions
+          kubectl apply -f exceptions/
+          kubectl apply -R -f policies/
+          kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true \
+            validatingpolicy,imagevalidatingpolicy,mutatingpolicy --all --timeout=60s
+
+      - name: chainsaw test
+        run: chainsaw test chainsaw/ --config .chainsaw.yaml --no-color

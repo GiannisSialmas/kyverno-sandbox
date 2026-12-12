@@ -1,0 +1,33 @@
+# delete-finished-jobs removes the Job about 5-6 minutes after it completes. The slowest test.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: cleanup
+spec:
+  timeouts:
+    error: 8m
+  steps:
+    - name: job completes
+      try:
+        - apply:
+            file: namespace.yaml
+        - apply:
+            file: job.yaml
+        - assert:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: finishes
+                namespace: e2e-cleanup
+              status:
+                succeeded: 1
+    - name: job is deleted by the policy
+      try:
+        - error: # passes once the Job no longer exists
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: finishes
+                namespace: e2e-cleanup

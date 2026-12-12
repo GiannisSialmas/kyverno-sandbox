@@ -1,0 +1,13 @@
+# Through the real webhooks: a good Deployment is admitted, and the pods it creates are
+# mutated before they're validated. (Mutating autogen once broke this: see the README.)
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: deployment-admitted
+spec:
+  steps:
+    - try:
+        - apply:
+            file: deployment.yaml
+        - assert:
+            file: pod-assert.yaml

@@ -1,0 +1,23 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: finishes
+  namespace: e2e-cleanup
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: finishes
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65534
+      containers:
+        - name: work
+          image: busybox:1.37
+          command: [sh, -c, "echo done"]
+          resources:
+            limits:
+              cpu: 50m
+              memory: 32Mi
