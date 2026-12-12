@@ -1,0 +1,4 @@
+# Partial container spec for `kubectl debug --custom`: run the debug container as `nobody`,
+# because the pod has runAsNonRoot (added by add-default-security-context) and busybox runs as root.
+securityContext:
+  runAsUser: 65534

@@ -1,0 +1,55 @@
+# Fills in safe defaults when a pod doesn't set them. Values the pod sets itself are kept.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-default-security-context
+spec:
+  # No autogen: in v1.20 the copies it makes for Deployments etc. don't compile, and the
+  # webhook then rejects every Deployment. Pods are still mutated when a controller creates them.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]
+  mutations:
+    # Pod level: run as a non-root user, unless the pod says otherwise.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot)
+            ? Object{}
+            : Object{
+                spec: Object.spec{
+                  securityContext: Object.spec.securityContext{runAsNonRoot: true}
+                }
+              }
+    # Container level: no privilege escalation (e.g. via setuid binaries), unless set.
+    # Containers are merged by name, so only the ones listed here change. Privileged containers
+    # are skipped: Kubernetes rejects privileged + allowPrivilegeEscalation: false as invalid,
+    # which would hide the clear message from disallow-privileged-containers.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            spec: Object.spec{
+              containers: object.spec.containers
+                .filter(c, !has(c.securityContext) ||
+                           (!has(c.securityContext.allowPrivilegeEscalation) &&
+                            !(has(c.securityContext.privileged) && c.securityContext.privileged)))
+                .map(c, Object.spec.containers{
+                  name: c.name,
+                  securityContext: Object.spec.containers.securityContext{
+                    allowPrivilegeEscalation: false
+                  }
+                })
+            }
+          }
