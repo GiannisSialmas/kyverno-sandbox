@@ -15,3 +15,16 @@ options:
       - arg: --disable=traefik # no ingress needed; keeps the cluster small
         nodeFilters:
           - server:*
+registries:
+  create: # local registry for the signed test images (see "Verify image signatures")
+    name: kyverno-sandbox-registry.localhost
+    host: "127.0.0.1"
+    hostPort: "5112"
+  # Images are referenced as kyverno-sandbox-registry.localhost:5000/... everywhere: the nodes
+  # pull them through this mirror, and Kyverno and cosign reach the registry by that name.
+  # From the host, it's localhost:5112.
+  config: |
+    mirrors:
+      "kyverno-sandbox-registry.localhost:5000":
+        endpoint:
+          - http://kyverno-sandbox-registry.localhost:5000
