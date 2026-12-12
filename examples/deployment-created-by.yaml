@@ -1,0 +1,25 @@
+# Claims to be created by someone else: add-created-by overwrites the annotation with the real user.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: created-by
+  namespace: demo
+  annotations:
+    kyverno-sandbox/created-by: someone-else
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: created-by
+  template:
+    metadata:
+      labels:
+        app: created-by
+    spec:
+      containers:
+        - name: web
+          image: nginxinc/nginx-unprivileged:1.27 # runs as a non-root user (uid 101)
+          resources:
+            limits:
+              cpu: 50m
+              memory: 32Mi
