@@ -1,0 +1,13 @@
+# Values for the kyverno/kyverno Helm chart (chart 3.10.0 = Kyverno v1.20.0).
+# Full list: helm show values kyverno/kyverno --version 3.10.0
+#
+# The defaults are fine for a sandbox. One replica per controller keeps it light;
+# production runs 3 admission controller replicas for high availability.
+admissionController:
+  replicas: 1
+backgroundController:
+  replicas: 1
+cleanupController:
+  replicas: 1
+reportsController:
+  replicas: 1

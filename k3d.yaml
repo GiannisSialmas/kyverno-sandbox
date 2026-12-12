@@ -1,0 +1,17 @@
+# Reference: https://k3d.io/stable/usage/configfile/#config-options
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: kyverno-sandbox
+servers: 1
+agents: 1
+image: docker.io/rancher/k3s:v1.35.5-k3s1 # pinned for reproducibility
+kubeAPI:
+  hostIP: "127.0.0.1"
+  hostPort: "6445" # not the default 6443, to avoid clashing with other local clusters
+options:
+  k3s:
+    extraArgs:
+      - arg: --disable=traefik # no ingress needed; keeps the cluster small
+        nodeFilters:
+          - server:*
