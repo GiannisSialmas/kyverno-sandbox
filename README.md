@@ -24,6 +24,7 @@ Each step adds one concept, and leaves the repo working.
   <tr><td align="center">8</td><td align="center"><a href="#record-who-created-a-resource">Record who created a resource</a></td><td align="center">the creator, written into an annotation nobody can change</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/7">#7</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/20">#20</a></td></tr>
   <tr><td align="center">9</td><td align="center"><a href="#generate-namespace-guardrails">Generate</a></td><td align="center">a default-deny NetworkPolicy and a quota for every new namespace</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/8">#8</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/21">#21</a></td></tr>
   <tr><td align="center">10</td><td align="center">Supply chain</td><td align="center"><a href="#verify-image-signatures">Verify image signatures</a></td><td align="center">only images signed with cosign may run</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/9">#9</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/22">#22</a></td></tr>
+  <tr><td align="center">11</td><td align="center">Housekeeping</td><td align="center"><a href="#clean-up-stale-resources">Clean up stale resources</a></td><td align="center">finished Jobs and failed pods deleted on a schedule</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/10">#10</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/23">#23</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -68,6 +69,7 @@ library's closest equivalent.
   - `mutate/`: mutating policies
   - `generate/`: generating policies
   - `verify-images/`: image signature checks
+  - `cleanup/`: scheduled cleanup
 - `scripts/sign-image.sh`: pushes a signed and an unsigned test image to the local registry
 - `exceptions/`: PolicyExceptions, which exempt one workload from one policy
 - `examples/`: sample resources that follow or break the policies
@@ -623,9 +625,52 @@ The policy library's versions use keyless signing:
 [`verify-cosign-keyless`](https://github.com/kyverno/policies/tree/39ad3ce/other-ivpol/verify-cosign-keyless), and
 [`verify-notary-signatures`](https://github.com/kyverno/policies/tree/39ad3ce/other-ivpol/verify-notary-signatures) for Notary instead of cosign.
 
+## Clean up stale resources
+
+Policies can also keep a cluster tidy. A `DeletingPolicy` runs on a cron schedule, and deletes
+the resources that match its conditions. Both policies here check every minute, but only in
+namespaces with the label `cleanup: enabled`:
+
+| Policy | Deletes |
+|---|---|
+| [`delete-finished-jobs`](policies/cleanup/delete-finished-jobs.yaml) | Jobs that succeeded or failed more than 5 minutes ago (and their pods) |
+| [`delete-failed-pods`](policies/cleanup/delete-failed-pods.yaml) | pods in phase `Failed` whose containers ended more than 5 minutes ago |
+
+The times are short so you can watch it work. A real cluster would use hours or days.
+
+The cleanup controller can't delete anything by default.
+[`helm/kyverno.yaml`](helm/kyverno.yaml) lets it delete pods and Jobs, under
+`cleanupController.rbac.clusterRole.extraResources`. The chart adds these rules to the
+controller's own ClusterRole. Without them, the policies run, but nothing gets deleted.
+
+```sh
+kubectl apply -f policies/cleanup/
+kubectl apply -f examples/cleanup.yaml   # namespace scratch (opted in), a Job that finishes, a pod that fails
+kubectl get job,pod -n scratch -w        # about 5-6 minutes after they end, both are gone
+```
+
+To check when a policy last ran:
+
+```sh
+kubectl get deletingpolicy -o custom-columns=NAME:.metadata.name,SCHEDULE:.spec.schedule,LAST:.status.lastExecutionTime
+```
+
+Notes:
+
+- **Opt-in by label.** A cleanup policy deletes things, so it only acts where a namespace asks
+  for it. Try the same Job and pod in `demo`: they stay.
+- **Jobs can clean up after themselves** with `ttlSecondsAfterFinished`. That's the first
+  choice. The policy catches the Jobs that don't set it, without having to change every
+  manifest.
+- **Conditions are CEL too.** `time.now()` minus a timestamp from the resource's status gives
+  its age, compared with `duration('5m')`.
+
+The policy library has more [`DeletingPolicy` examples](https://github.com/kyverno/policies/tree/39ad3ce/cleanup-dpol), e.g. deleting bare
+pods or empty ReplicaSets.
+
 ## Clean up
 
 ```sh
-kubectl delete namespace demo team-a policy-exceptions   # just the examples
+kubectl delete namespace demo team-a scratch policy-exceptions   # just the examples
 k3d cluster delete kyverno-sandbox
 ```

@@ -1,0 +1,32 @@
+# Deletes Jobs that finished (succeeded or failed) more than 5 minutes ago.
+# Short times, to see it work in a sandbox; real clusters would use hours or days.
+# A Job can clean up after itself with ttlSecondsAfterFinished. This catches the ones that don't.
+apiVersion: policies.kyverno.io/v1
+kind: DeletingPolicy
+metadata:
+  name: delete-finished-jobs
+spec:
+  schedule: "* * * * *" # cron: every minute
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: ["*"]
+        resources: [jobs]
+    namespaceSelector: # only namespaces that opt in
+      matchLabels:
+        cleanup: enabled
+  variables:
+    - name: finishedAt # when the Job succeeded or failed, if it has
+      expression: >-
+        has(object.status.conditions)
+          ? object.status.conditions
+              .filter(c, c.type in ['Complete', 'Failed'] && c.status == 'True')
+              .map(c, timestamp(c.lastTransitionTime))
+          : []
+  conditions:
+    - name: finished
+      expression: size(variables.finishedAt) > 0
+    - name: finished-over-5-minutes-ago
+      expression: time.now() - variables.finishedAt[0] > duration('5m')
+  deletionPropagationPolicy: Background # also deletes the Job's pods
