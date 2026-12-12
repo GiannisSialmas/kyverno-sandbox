@@ -1,0 +1,12 @@
+# Breaks require-limits.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-limits
+  namespace: demo
+  labels:
+    app: web
+spec:
+  containers:
+    - name: web
+      image: nginxinc/nginx-unprivileged:1.27 # runs as a non-root user (uid 101)

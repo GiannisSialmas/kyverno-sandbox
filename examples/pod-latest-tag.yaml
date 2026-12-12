@@ -1,0 +1,16 @@
+# Breaks disallow-latest-tag.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-tag
+  namespace: demo
+  labels:
+    app: web
+spec:
+  containers:
+    - name: web
+      image: nginx:latest
+      resources:
+        limits:
+          cpu: 100m
+          memory: 64Mi

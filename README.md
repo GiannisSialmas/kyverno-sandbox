@@ -15,6 +15,7 @@ Each step adds one concept, and leaves the repo working.
 <table>
   <tr><th align="center">#</th><th align="center">Phase</th><th align="center">Step</th><th align="center">Adds</th><th align="center">Issue</th><th align="center">PR</th></tr>
   <tr><td align="center">1</td><td align="center">Foundation</td><td align="center"><a href="#run-it">Run it</a></td><td align="center">a local k3d cluster with Kyverno installed via Helm</td><td align="center">–</td><td align="center">–</td></tr>
+  <tr><td align="center">2</td><td align="center">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -53,6 +54,8 @@ library's closest equivalent.
 - `k3d.yaml`: the local cluster (1 server, 1 agent)
 - `helm/`: Helm values
   - `kyverno.yaml`: Kyverno
+- `policies/`: the Kyverno policies
+- `examples/`: sample resources that follow or break the policies
 
 ## Prerequisites
 
@@ -85,8 +88,73 @@ library's closest equivalent.
    - **reports controller**: writes the `PolicyReport` resources
    - **cleanup controller**: deletes resources on a schedule
 
+## Audit vs Enforce
+
+Each policy has a `validationActions` field:
+
+- **Audit**: the resource is allowed, and any violation is written to a `PolicyReport`.
+- **Deny** (Enforce): the resource is rejected, and the user gets the policy's message.
+
+Rolling out a new policy straight to Deny can break deploys that work today. So start in Audit,
+read the reports, fix what fails, and only then switch to Deny.
+
+## Validate: image tags and limits
+
+Two `ValidatingPolicy` resources, each a single CEL rule. They skip the `kube-system` and
+`kyverno` namespaces:
+
+| Policy | Checks |
+|---|---|
+| [`disallow-latest-tag`](policies/disallow-latest-tag.yaml) | images have a pinned tag or digest: not `:latest`, and not untagged (which means `:latest`) |
+| [`require-limits`](policies/require-limits.yaml) | every container sets CPU and memory limits |
+
+They start in Audit mode (`validationActions: [Audit]`): nothing is blocked yet. Apply them,
+then create the three example pods. `pod-good` follows both rules, and each other one breaks
+exactly one:
+
+```sh
+kubectl apply -f policies/
+kubectl create namespace demo
+kubectl apply -f examples/pod-good.yaml -f examples/pod-latest-tag.yaml \
+  -f examples/pod-no-limits.yaml   # all three are created
+```
+
+After a few seconds (up to about a minute), the reports controller writes one `PolicyReport` per
+resource:
+
+```sh
+kubectl get policyreports -n demo -o wide
+```
+
+```text
+NAME          KIND   NAME         PASS   FAIL   WARN   ERROR   SKIP
+3f1c9a2e-...  Pod    good         2      0      0      0       0
+8b07d4c1-...  Pod    latest-tag   1      1      0      0       0
+c52e6f90-...  Pod    no-limits    1      1      0      0       0
+```
+
+The first NAME is the report's own name, which is the resource's UID. The second is the
+resource's name. To see what failed, and why:
+
+```sh
+kubectl get policyreports -n demo -o json | jq -r '.items[] | .scope.name as $n
+  | .results[] | select(.result == "fail") | "\($n): \(.policy) - \(.message)"'
+```
+
+```text
+latest-tag: disallow-latest-tag - Images must not use the ':latest' tag.
+no-limits: require-limits - Every container must set CPU and memory limits.
+```
+
+Reports cover resources that already exist too. A background scan checks them again from time
+to time, so turning on a new Audit policy shows you what it *would* block.
+
+The policy library's versions: [`disallow-latest-tag`](https://github.com/kyverno/policies/tree/39ad3ce/best-practices-vpol/disallow-latest-tag)
+and [`require-pod-requests-limits`](https://github.com/kyverno/policies/tree/39ad3ce/best-practices-vpol/require-pod-requests-limits).
+
 ## Clean up
 
 ```sh
+kubectl delete namespace demo   # just the examples
 k3d cluster delete kyverno-sandbox
 ```
