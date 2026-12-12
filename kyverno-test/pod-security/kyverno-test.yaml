@@ -1,0 +1,95 @@
+# The Pod Security baseline (12 checks from the Kyverno policy library): the good pod passes
+# all of them, and each bad example fails exactly one.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: pod-security
+policies:
+  - ../../policies/pod-security/disallow-capabilities.yaml
+  - ../../policies/pod-security/disallow-host-namespaces.yaml
+  - ../../policies/pod-security/disallow-host-path.yaml
+  - ../../policies/pod-security/disallow-host-ports.yaml
+  - ../../policies/pod-security/disallow-host-probes.yaml
+  - ../../policies/pod-security/disallow-host-process.yaml
+  - ../../policies/pod-security/disallow-privileged-containers.yaml
+  - ../../policies/pod-security/disallow-proc-mount.yaml
+  - ../../policies/pod-security/disallow-selinux.yaml
+  - ../../policies/pod-security/restrict-apparmor-profiles.yaml
+  - ../../policies/pod-security/restrict-seccomp.yaml
+  - ../../policies/pod-security/restrict-sysctls.yaml
+resources:
+  - ../../examples/pod-good.yaml
+  - ../../examples/pod-security/pod-host-network.yaml
+  - ../../examples/pod-security/pod-host-path.yaml
+  - ../../examples/pod-security/pod-host-port.yaml
+  - ../../examples/pod-security/pod-net-admin.yaml
+  - ../../examples/pod-security/pod-privileged.yaml
+results:
+  - policy: disallow-capabilities
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, privileged]
+    result: pass
+  - policy: disallow-capabilities
+    kind: Pod
+    resources: [net-admin]
+    result: fail
+  - policy: disallow-host-namespaces
+    kind: Pod
+    resources: [good, host-path, host-port, net-admin, privileged]
+    result: pass
+  - policy: disallow-host-namespaces
+    kind: Pod
+    resources: [host-network]
+    result: fail
+  - policy: disallow-host-path
+    kind: Pod
+    resources: [good, host-network, host-port, net-admin, privileged]
+    result: pass
+  - policy: disallow-host-path
+    kind: Pod
+    resources: [host-path]
+    result: fail
+  - policy: disallow-host-ports
+    kind: Pod
+    resources: [good, host-network, host-path, net-admin, privileged]
+    result: pass
+  - policy: disallow-host-ports
+    kind: Pod
+    resources: [host-port]
+    result: fail
+  - policy: disallow-host-probes
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, net-admin, privileged]
+    result: pass
+  - policy: disallow-host-process
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, net-admin, privileged]
+    result: pass
+  - policy: disallow-privileged-containers
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, net-admin]
+    result: pass
+  - policy: disallow-privileged-containers
+    kind: Pod
+    resources: [privileged]
+    result: fail
+  - policy: disallow-proc-mount
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, net-admin, privileged]
+    result: pass
+  - policy: disallow-selinux
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, net-admin, privileged]
+    result: pass
+  - policy: restrict-apparmor-profiles
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, net-admin, privileged]
+    result: pass
+  - policy: restrict-seccomp
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, net-admin, privileged]
+    result: pass
+  - policy: restrict-sysctls
+    kind: Pod
+    resources: [good, host-network, host-path, host-port, net-admin, privileged]
+    result: pass

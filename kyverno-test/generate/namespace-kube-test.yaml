@@ -1,0 +1,5 @@
+# A system-looking namespace: the policy must leave it alone.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kube-test

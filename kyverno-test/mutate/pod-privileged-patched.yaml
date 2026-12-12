@@ -1,0 +1,21 @@
+# examples/pod-security/pod-privileged.yaml after add-default-security-context: runAsNonRoot is
+# added, but not allowPrivilegeEscalation: false, which Kubernetes rejects on a privileged container.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: privileged
+  namespace: demo
+  labels:
+    app: web
+spec:
+  securityContext:
+    runAsNonRoot: true
+  containers:
+    - name: web
+      image: nginxinc/nginx-unprivileged:1.27
+      securityContext:
+        privileged: true
+      resources:
+        limits:
+          cpu: 100m
+          memory: 64Mi

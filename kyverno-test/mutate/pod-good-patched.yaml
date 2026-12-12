@@ -1,0 +1,20 @@
+# What examples/pod-good.yaml should look like after add-default-security-context.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good
+  namespace: demo
+  labels:
+    app: web
+spec:
+  securityContext:
+    runAsNonRoot: true # added
+  containers:
+    - name: web
+      image: nginxinc/nginx-unprivileged:1.27
+      securityContext:
+        allowPrivilegeEscalation: false # added
+      resources:
+        limits:
+          cpu: 100m
+          memory: 64Mi

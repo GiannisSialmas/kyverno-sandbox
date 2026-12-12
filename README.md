@@ -25,6 +25,7 @@ Each step adds one concept, and leaves the repo working.
   <tr><td align="center">9</td><td align="center"><a href="#generate-namespace-guardrails">Generate</a></td><td align="center">a default-deny NetworkPolicy and a quota for every new namespace</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/8">#8</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/21">#21</a></td></tr>
   <tr><td align="center">10</td><td align="center">Supply chain</td><td align="center"><a href="#verify-image-signatures">Verify image signatures</a></td><td align="center">only images signed with cosign may run</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/9">#9</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/22">#22</a></td></tr>
   <tr><td align="center">11</td><td align="center">Housekeeping</td><td align="center"><a href="#clean-up-stale-resources">Clean up stale resources</a></td><td align="center">finished Jobs and failed pods deleted on a schedule</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/10">#10</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/23">#23</a></td></tr>
+  <tr><td align="center">12</td><td align="center">Testing</td><td align="center"><a href="#test-the-policies-offline">Test offline</a></td><td align="center">unit tests for every policy, with <code>kyverno test</code></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/11">#11</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/24">#24</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -71,21 +72,43 @@ library's closest equivalent.
   - `verify-images/`: image signature checks
   - `cleanup/`: scheduled cleanup
 - `scripts/sign-image.sh`: pushes a signed and an unsigned test image to the local registry
+- `kyverno-test/`: offline tests for the policies, run with `kyverno test`
 - `exceptions/`: PolicyExceptions, which exempt one workload from one policy
 - `examples/`: sample resources that follow or break the policies
 
 ## Prerequisites
 
 - Docker (with buildx, included in current versions), [k3d](https://k3d.io), `kubectl` and `helm`.
-- cosign, see [Install cosign](#install-cosign).
+- The Kyverno CLI and cosign, see [Install the CLIs](#install-the-clis).
 
-## Install cosign
+## Install the CLIs
 
-cosign signs container images ([Sigstore](https://www.sigstore.dev)). It's used by
-[`scripts/sign-image.sh`](scripts/sign-image.sh). It's a single static binary: these steps put
-v3.1.4 in `~/.local/bin` (no root; make sure it's on your `PATH`) and check it against the release
-checksum. The steps are chained with `&&`, so if a download or the checksum check fails, nothing
-gets installed.
+Both are single static binaries. These steps put them in `~/.local/bin` (no root; make sure
+it's on your `PATH`) and check them against the release checksums. The steps are chained
+with `&&`, so if a download or the checksum check fails, nothing gets installed.
+
+### Kyverno CLI
+
+Tests and applies policies offline. v1.20.0:
+
+```sh
+V=v1.20.0; B=https://github.com/kyverno/kyverno/releases/download/$V
+cd "$(mktemp -d)"
+curl -fsSLO "$B/kyverno-cli_${V}_linux_x86_64.tar.gz" -fsSLO "$B/checksums.txt" &&
+  grep " kyverno-cli_${V}_linux_x86_64.tar.gz$" checksums.txt | sha256sum -c &&
+  tar -xzf kyverno-cli_${V}_linux_x86_64.tar.gz kyverno &&
+  install -m 0755 kyverno ~/.local/bin/kyverno &&
+  kyverno version
+```
+
+Use `linux_arm64` on ARM and `darwin_*` on macOS: every build is on the
+[v1.20.0 release page](https://github.com/kyverno/kyverno/releases/tag/v1.20.0). Uninstall with
+`rm ~/.local/bin/kyverno`.
+
+### cosign
+
+Signs container images ([Sigstore](https://www.sigstore.dev)). Used by
+[`scripts/sign-image.sh`](scripts/sign-image.sh). v3.1.4:
 
 ```sh
 V=v3.1.4; B=https://github.com/sigstore/cosign/releases/download/$V
@@ -501,6 +524,10 @@ Design choices:
 - **With GitOps it records the tool.** If Argo CD or Flux applies everything, the annotation
   names their service account. The person is then in the git history.
 
+The CLI test ([`kyverno-test/created-by`](kyverno-test/created-by/kyverno-test.yaml)) sets the user with a
+`UserInfo` file, since there's no real user offline. It covers the mutation only: the UPDATE
+check needs an old and a new object.
+
 ## Generate: namespace guardrails
 
 A `GeneratingPolicy` creates resources when a trigger resource appears.
@@ -667,6 +694,41 @@ Notes:
 
 The policy library has more [`DeletingPolicy` examples](https://github.com/kyverno/policies/tree/39ad3ce/cleanup-dpol), e.g. deleting bare
 pods or empty ReplicaSets.
+
+## Test the policies offline
+
+Applying manifests to a cluster is a slow way to check a policy. `kyverno test` runs the
+policies against sample resources on your machine, compares the results with what each test
+expects, and exits with an error when one differs. No cluster needed.
+
+Each folder in [`kyverno-test/`](kyverno-test/) has a `kyverno-test.yaml`: which policies, which resources,
+and the expected result per policy and resource. Most of them reuse the files in `examples/`.
+
+| Test | Checks |
+|---|---|
+| [`validate`](kyverno-test/validate/kyverno-test.yaml) | each bad example fails exactly its own policy; the good pod passes both |
+| [`pod-security`](kyverno-test/pod-security/kyverno-test.yaml) | the same for the 12 baseline checks: the good pod passes all of them |
+| [`exceptions`](kyverno-test/exceptions/kyverno-test.yaml) | the log collector is skipped, but not under another name or with a writable mount |
+| [`mutate`](kyverno-test/mutate/kyverno-test.yaml) | the pod after mutation (`patchedResources`), that a pod's own values are kept, and that privileged containers are skipped |
+| [`created-by`](kyverno-test/created-by/kyverno-test.yaml) | the requesting user replaces a fake `created-by` value (`UserInfo` stands in for the user) |
+| [`generate`](kyverno-test/generate/kyverno-test.yaml) | the NetworkPolicy and ResourceQuota made for a new namespace (`generatedResource`) |
+
+```sh
+kyverno test kyverno-test/
+```
+
+```text
+Test Summary: 88 tests passed and 0 tests failed
+```
+
+It really doesn't need a cluster: `KUBECONFIG=/dev/null kyverno test kyverno-test/` gives the same result.
+Add `--detailed-results` to see every check, or `--fail-only` for just the failures.
+
+Image signatures aren't tested here. The CLI would have to fetch the signatures from the local
+registry, whose name only resolves inside the k3d network.
+
+To add a test case: put the resource in `examples/` (or next to the test), list it under
+`resources:`, and add the expected `result` (`pass`, `fail` or `skip`) under `results:`.
 
 ## Clean up
 

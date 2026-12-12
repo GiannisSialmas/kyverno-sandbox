@@ -1,0 +1,20 @@
+# Sets everything the mutating policies would add, to other values: nothing may change.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: own-values
+  namespace: demo
+  labels:
+    app: web
+spec:
+  securityContext:
+    runAsNonRoot: false
+  containers:
+    - name: web
+      image: nginxinc/nginx-unprivileged:1.27
+      securityContext:
+        allowPrivilegeEscalation: true
+      resources:
+        limits:
+          cpu: 100m
+          memory: 64Mi

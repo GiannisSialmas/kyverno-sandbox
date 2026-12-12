@@ -1,0 +1,17 @@
+# add-created-by writes the requesting user, replacing a fake value. user-info.yaml stands in for
+# the user. protect-created-by needs an UPDATE (old and new object), which this can't test.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: created-by
+policies:
+  - ../../policies/mutate/add-created-by.yaml
+resources:
+  - ../../examples/deployment-created-by.yaml
+userinfo: user-info.yaml
+results:
+  - policy: add-created-by
+    kind: Deployment
+    resources: [created-by]
+    patchedResources: deployment-created-by-patched.yaml
+    result: pass
