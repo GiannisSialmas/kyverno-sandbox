@@ -23,6 +23,7 @@ Each step adds one concept, and leaves the repo working.
   <tr><td align="center">7</td><td align="center" valign="middle" rowspan="3">Changing resources</td><td align="center"><a href="#mutate-safe-defaults">Mutate</a></td><td align="center">safe security defaults, filled in when missing</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/6">#6</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/19">#19</a></td></tr>
   <tr><td align="center">8</td><td align="center"><a href="#record-who-created-a-resource">Record who created a resource</a></td><td align="center">the creator, written into an annotation nobody can change</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/7">#7</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/20">#20</a></td></tr>
   <tr><td align="center">9</td><td align="center"><a href="#generate-namespace-guardrails">Generate</a></td><td align="center">a default-deny NetworkPolicy and a quota for every new namespace</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/8">#8</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/21">#21</a></td></tr>
+  <tr><td align="center">10</td><td align="center">Supply chain</td><td align="center"><a href="#verify-image-signatures">Verify image signatures</a></td><td align="center">only images signed with cosign may run</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/9">#9</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/22">#22</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -58,7 +59,7 @@ library's closest equivalent.
 
 ## Layout
 
-- `k3d.yaml`: the local cluster (1 server, 1 agent)
+- `k3d.yaml`: the local cluster (1 server, 1 agent) and a local image registry
 - `helm/`: Helm values
   - `kyverno.yaml`: Kyverno, including extra permissions for its controllers
   - `policy-reporter.yaml`: Policy Reporter, a web UI for the reports
@@ -66,12 +67,37 @@ library's closest equivalent.
   - `pod-security/`: the Pod Security baseline, copied from the policy library
   - `mutate/`: mutating policies
   - `generate/`: generating policies
+  - `verify-images/`: image signature checks
+- `scripts/sign-image.sh`: pushes a signed and an unsigned test image to the local registry
 - `exceptions/`: PolicyExceptions, which exempt one workload from one policy
 - `examples/`: sample resources that follow or break the policies
 
 ## Prerequisites
 
-- Docker, [k3d](https://k3d.io), `kubectl` and `helm`.
+- Docker (with buildx, included in current versions), [k3d](https://k3d.io), `kubectl` and `helm`.
+- cosign, see [Install cosign](#install-cosign).
+
+## Install cosign
+
+cosign signs container images ([Sigstore](https://www.sigstore.dev)). It's used by
+[`scripts/sign-image.sh`](scripts/sign-image.sh). It's a single static binary: these steps put
+v3.1.4 in `~/.local/bin` (no root; make sure it's on your `PATH`) and check it against the release
+checksum. The steps are chained with `&&`, so if a download or the checksum check fails, nothing
+gets installed.
+
+```sh
+V=v3.1.4; B=https://github.com/sigstore/cosign/releases/download/$V
+cd "$(mktemp -d)"
+curl -fsSLO "$B/cosign-linux-amd64" -fsSLO "$B/cosign_checksums.txt" &&
+  grep " cosign-linux-amd64$" cosign_checksums.txt | sha256sum -c &&
+  install -m 0755 cosign-linux-amd64 ~/.local/bin/cosign &&
+  cosign version
+```
+
+Other builds are on the [v3.1.4 release page](https://github.com/sigstore/cosign/releases/tag/v3.1.4).
+Some Linux distributions ship their own `cosign` package; with `~/.local/bin` first on your
+`PATH`, this pinned version wins (check with `which cosign`). Uninstall with
+`rm ~/.local/bin/cosign`.
 
 ## Run it
 
@@ -528,6 +554,74 @@ Notes:
 
 The policy library's versions: [`add-network-policy`](https://github.com/kyverno/policies/tree/39ad3ce/best-practices-gpol/add-network-policy)
 and [`add-ns-quota`](https://github.com/kyverno/policies/tree/39ad3ce/best-practices-gpol/add-ns-quota).
+
+## Verify image signatures
+
+Policies so far check how a pod is configured, not whether its image can be trusted. An
+`ImageValidatingPolicy` checks an image's [cosign](https://docs.sigstore.dev/cosign/) signature
+before the pod is admitted. Kyverno fetches the signature from the registry itself.
+
+The k3d config creates a local registry, reachable from the host as `localhost:5112`, and inside
+the cluster as `kyverno-sandbox-registry.localhost:5000`. [`scripts/sign-image.sh`](scripts/sign-image.sh):
+
+1. creates a cosign key pair in `.cosign/` the first time (git-ignored: the private key never leaves your machine),
+   and writes the public key into the policy,
+2. copies two test images into the registry. Both are nginx web servers, and what they serve
+   doesn't matter, only whether they're signed. They're stored under the neutral name `web`:
+
+   | In the registry | Copied from |
+   |---|---|
+   | `web:signed` | `nginxinc/nginx-unprivileged:1.27` |
+   | `web:unsigned` | `nginxinc/nginx-unprivileged:1.27-alpine` |
+
+   They're two *different* images on purpose: a signature belongs to an image's digest, so the
+   same image under a second tag would count as signed too. The copy uses
+   `docker buildx imagetools create`, which goes registry to registry and keeps the digest.
+3. signs `web:signed` by digest.
+
+The script uses the host name (`localhost:5112`), and the cluster the other one, but it's the
+same registry. A signature is stored next to the image, keyed by its digest, so Kyverno finds it
+whatever name the image was signed under.
+
+[`policies/verify-images/require-signed-images.yaml`](policies/verify-images/require-signed-images.yaml)
+checks every image from the local registry (`matchImageReferences`) against the public key.
+Images from anywhere else are ignored.
+
+```sh
+scripts/sign-image.sh                      # also writes your public key into the policy
+kubectl apply -f policies/verify-images/
+```
+
+Then run the good pod with each image:
+
+```sh
+for tag in signed unsigned; do
+  sed "s|nginxinc/nginx-unprivileged:1.27 .*|kyverno-sandbox-registry.localhost:5000/web:$tag|; s/name: good/name: $tag/" \
+    examples/pod-good.yaml | kubectl apply -f -
+done
+```
+
+```text
+pod/signed created
+Error from server: ... Policy require-signed-images failed: Images from the local registry must
+be signed with the sandbox cosign key.; ... failed to verify cosign signatures: no signatures found
+```
+
+Things to know:
+
+- **Signatures belong to a digest, not a tag.** Copy the signed image under a new tag, and the
+  new tag counts as signed too.
+- **Kyverno pins the image.** The admitted pod runs `web:signed@sha256:...`, the exact digest
+  that was verified (`mutateDigest`, on by default). Moving the `signed` tag to other content
+  later doesn't change what this pod runs.
+- **Sandbox shortcuts.** The key has no password, and nothing goes to the public Sigstore
+  services (an empty signing config when signing, `insecureIgnoreTlog` in the policy). In
+  production you'd usually sign **keyless** in CI, where cosign uses the CI job's OIDC
+  identity, and the policy checks *who* signed (`keyless.identities`) instead of holding a key.
+
+The policy library's versions use keyless signing:
+[`verify-cosign-keyless`](https://github.com/kyverno/policies/tree/39ad3ce/other-ivpol/verify-cosign-keyless), and
+[`verify-notary-signatures`](https://github.com/kyverno/policies/tree/39ad3ce/other-ivpol/verify-notary-signatures) for Notary instead of cosign.
 
 ## Clean up
 

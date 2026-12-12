@@ -1,0 +1,41 @@
+# Only images signed with our cosign key may run from the local registry.
+# Kyverno fetches the signature from the registry and checks it before the pod is admitted.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: require-signed-images
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]
+  matchImageReferences: # which images this policy checks; all others are ignored
+    - glob: "kyverno-sandbox-registry.localhost:5000/*"
+  credentials:
+    allowInsecureRegistry: true # the local registry speaks plain HTTP
+  attestors:
+    - name: cosign
+      cosign:
+        key:
+          # The public half of .cosign/cosign.key. scripts/sign-image.sh writes it here.
+          data: |
+            -----BEGIN PUBLIC KEY-----
+            MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+Bdu6IvmW+yOXlc0lsor9J+uSfKZ
+            46G+lLvW9lnrDnOjIzORGIDC+xHKYHY4s/0px3t5DH5EnRHwLxMTxP6zbA==
+            -----END PUBLIC KEY-----
+        ctlog:
+          # The images are signed with the key only, without the public transparency log.
+          insecureIgnoreTlog: true
+          insecureIgnoreSCT: true
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.cosign])).all(e, e > 0)
+      message: "Images from the local registry must be signed with the sandbox cosign key."
