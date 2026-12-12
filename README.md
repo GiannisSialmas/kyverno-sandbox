@@ -15,8 +15,9 @@ Each step adds one concept, and leaves the repo working.
 <table>
   <tr><th align="center">#</th><th align="center">Phase</th><th align="center">Step</th><th align="center">Adds</th><th align="center">Issue</th><th align="center">PR</th></tr>
   <tr><td align="center">1</td><td align="center">Foundation</td><td align="center"><a href="#run-it">Run it</a></td><td align="center">a local k3d cluster with Kyverno installed via Helm</td><td align="center">–</td><td align="center">–</td></tr>
-  <tr><td align="center">2</td><td align="center" valign="middle" rowspan="2">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
+  <tr><td align="center">2</td><td align="center" valign="middle" rowspan="3">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
   <tr><td align="center">3</td><td align="center"><a href="#see-the-reports-in-a-ui">See the reports in a UI</a></td><td align="center">Policy Reporter, a web UI for the PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/2">#2</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/15">#15</a></td></tr>
+  <tr><td align="center">4</td><td align="center"><a href="#enforce">Enforce</a></td><td align="center">the same rules switched to Deny: bad pods are rejected</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/3">#3</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/16">#16</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -110,12 +111,16 @@ Two `ValidatingPolicy` resources, each a single CEL rule. They skip the `kube-sy
 | [`disallow-latest-tag`](policies/disallow-latest-tag.yaml) | images have a pinned tag or digest: not `:latest`, and not untagged (which means `:latest`) |
 | [`require-limits`](policies/require-limits.yaml) | every container sets CPU and memory limits |
 
-They start in Audit mode (`validationActions: [Audit]`): nothing is blocked yet. Apply them,
-then create the three example pods. `pod-good` follows both rules, and each other one breaks
-exactly one:
+The files set `validationActions: [Deny]` (see [Enforce](#enforce)). To see Audit first, apply
+them and switch them to Audit, then create the three example pods. `pod-good` follows both
+rules, and each other one breaks exactly one:
 
 ```sh
-kubectl apply -f policies/
+POLICIES="-f policies/disallow-latest-tag.yaml -f policies/require-limits.yaml"
+kubectl apply $POLICIES
+for p in disallow-latest-tag require-limits; do
+  kubectl patch validatingpolicy $p --type merge -p '{"spec":{"validationActions":["Audit"]}}'
+done
 kubectl create namespace demo
 kubectl apply -f examples/pod-good.yaml -f examples/pod-latest-tag.yaml \
   -f examples/pod-no-limits.yaml   # all three are created
@@ -180,6 +185,40 @@ Things to know:
 - **Metrics and notifications are off.** Policy Reporter can export the results as Prometheus
   gauges (`policy_report_result`, `cluster_policy_report_result`), and send them to Slack, Teams
   and others. This cluster has no Prometheus, so the UI is enough here.
+
+## Enforce
+
+Once the reports look right, switch to Deny, as the files say:
+
+```sh
+kubectl apply $POLICIES                        # back to validationActions: [Deny]
+kubectl get pods -n demo                       # the two bad pods are still running
+```
+
+**Deny only applies to new or changed resources.** The pods from the Audit demo keep running,
+and their reports keep showing the failures, so you know what to fix. Re-create them, and
+they're rejected:
+
+```sh
+kubectl delete pod -n demo latest-tag no-limits
+kubectl apply -f examples/pod-latest-tag.yaml   # rejected
+```
+
+```text
+Error from server: error when creating "examples/pod-latest-tag.yaml": admission webhook
+"vpol.validate.kyverno.svc-fail" denied the request: Policy disallow-latest-tag failed:
+Images must not use the ':latest' tag.
+```
+
+A resource that breaks several policies gets all the messages at once.
+
+**Rules on pods also cover Deployments, Jobs and the rest.** Kyverno generates matching rules
+for pod controllers ("autogen"), so a bad Deployment is rejected straight away, instead of
+creating a ReplicaSet that then fails to make pods:
+
+```sh
+kubectl create deployment web -n demo --image=nginx:latest   # rejected, 2 messages
+```
 
 ## Clean up
 
