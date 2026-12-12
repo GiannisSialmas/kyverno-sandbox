@@ -1,0 +1,52 @@
+# A namespace that opts in to cleanup, with a Job that finishes and a pod that fails.
+# About 5-6 minutes after they end, the policies in policies/cleanup/ delete both.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: scratch
+  labels:
+    cleanup: enabled # opt in to policies/cleanup/
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: finishes
+  namespace: scratch
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: finishes
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65534
+      containers:
+        - name: work
+          image: busybox:1.37
+          command: [sh, -c, "echo done"]
+          resources:
+            limits:
+              cpu: 50m
+              memory: 32Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fails
+  namespace: scratch
+  labels:
+    app: fails
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsUser: 65534
+  containers:
+    - name: work
+      image: busybox:1.37
+      command: [sh, -c, "exit 1"]
+      resources:
+        limits:
+          cpu: 50m
+          memory: 32Mi

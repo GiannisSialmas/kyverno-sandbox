@@ -1,0 +1,24 @@
+# Deletes pods that ended in phase Failed more than 5 minutes ago (they stay around otherwise).
+apiVersion: policies.kyverno.io/v1
+kind: DeletingPolicy
+metadata:
+  name: delete-failed-pods
+spec:
+  schedule: "* * * * *" # cron: every minute
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: ["*"]
+        resources: [pods]
+    namespaceSelector: # only namespaces that opt in
+      matchLabels:
+        cleanup: enabled
+  conditions:
+    - name: failed
+      expression: object.status.phase == 'Failed'
+    - name: ended-over-5-minutes-ago
+      expression: >-
+        object.status.containerStatuses.all(s,
+          has(s.state.terminated) &&
+          time.now() - timestamp(s.state.terminated.finishedAt) > duration('5m'))

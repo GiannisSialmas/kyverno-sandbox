@@ -9,6 +9,17 @@ backgroundController:
   replicas: 1
 cleanupController:
   replicas: 1
+  rbac:
+    clusterRole:
+      # The cleanup controller can't delete anything by default. Let it delete what the
+      # policies in policies/cleanup/ target.
+      extraResources:
+        - apiGroups: [""]
+          resources: [pods]
+          verbs: [get, list, watch, delete]
+        - apiGroups: [batch]
+          resources: [jobs]
+          verbs: [get, list, watch, delete]
 reportsController:
   replicas: 1
   rbac:
