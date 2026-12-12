@@ -15,7 +15,8 @@ Each step adds one concept, and leaves the repo working.
 <table>
   <tr><th align="center">#</th><th align="center">Phase</th><th align="center">Step</th><th align="center">Adds</th><th align="center">Issue</th><th align="center">PR</th></tr>
   <tr><td align="center">1</td><td align="center">Foundation</td><td align="center"><a href="#run-it">Run it</a></td><td align="center">a local k3d cluster with Kyverno installed via Helm</td><td align="center">–</td><td align="center">–</td></tr>
-  <tr><td align="center">2</td><td align="center">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
+  <tr><td align="center">2</td><td align="center" valign="middle" rowspan="2">Guardrails</td><td align="center"><a href="#validate-image-tags-and-limits">Validate</a></td><td align="center">two rules (pinned image tags, limits) in Audit mode, results in PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/1">#1</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/14">#14</a></td></tr>
+  <tr><td align="center">3</td><td align="center"><a href="#see-the-reports-in-a-ui">See the reports in a UI</a></td><td align="center">Policy Reporter, a web UI for the PolicyReports</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/2">#2</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/15">#15</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -54,6 +55,7 @@ library's closest equivalent.
 - `k3d.yaml`: the local cluster (1 server, 1 agent)
 - `helm/`: Helm values
   - `kyverno.yaml`: Kyverno
+  - `policy-reporter.yaml`: Policy Reporter, a web UI for the reports
 - `policies/`: the Kyverno policies
 - `examples/`: sample resources that follow or break the policies
 
@@ -151,6 +153,33 @@ to time, so turning on a new Audit policy shows you what it *would* block.
 
 The policy library's versions: [`disallow-latest-tag`](https://github.com/kyverno/policies/tree/39ad3ce/best-practices-vpol/disallow-latest-tag)
 and [`require-pod-requests-limits`](https://github.com/kyverno/policies/tree/39ad3ce/best-practices-vpol/require-pod-requests-limits).
+
+## See the reports in a UI
+
+`kubectl get policyreports` and `jq` work, but they get tedious. [Policy
+Reporter](https://github.com/kyverno/policy-reporter), from the Kyverno team, is a web UI for
+the same PolicyReports: results per namespace, policy and resource, with filters.
+[`helm/policy-reporter.yaml`](helm/policy-reporter.yaml) turns on the UI and the Kyverno
+plugin, which adds each policy's description and details.
+
+```sh
+helm repo add policy-reporter https://kyverno.github.io/policy-reporter
+helm install policy-reporter policy-reporter/policy-reporter --version 3.11.2 \
+  -n policy-reporter --create-namespace -f helm/policy-reporter.yaml --wait
+kubectl port-forward -n policy-reporter svc/policy-reporter-ui 8082:8080
+```
+
+Then open <http://localhost:8082>. With the pods from the Audit demo, the `demo` namespace shows
+the two failures, each with its policy, resource and message.
+
+Things to know:
+
+- **The chart's pods follow the same rules.** Out of the box they have no resource limits, so
+  Kyverno would reject them once the policies enforce. The values file adds them, instead of
+  exempting the namespace: platform tools get no special treatment.
+- **Metrics and notifications are off.** Policy Reporter can export the results as Prometheus
+  gauges (`policy_report_result`, `cluster_policy_report_result`), and send them to Slack, Teams
+  and others. This cluster has no Prometheus, so the UI is enough here.
 
 ## Clean up
 
