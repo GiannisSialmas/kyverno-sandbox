@@ -11,3 +11,12 @@ cleanupController:
   replicas: 1
 reportsController:
   replicas: 1
+  rbac:
+    clusterRole:
+      # The Pod Security policies also match pods/ephemeralcontainers (so kubectl debug can't
+      # skip them). Without read access to it, the reports controller marks them
+      # "not ready for reporting" and leaves them out of PolicyReports.
+      extraResources:
+        - apiGroups: [""]
+          resources: [pods/ephemeralcontainers]
+          verbs: [get, list, watch]

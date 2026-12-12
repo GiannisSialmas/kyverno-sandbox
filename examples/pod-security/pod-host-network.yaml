@@ -1,0 +1,17 @@
+# Breaks disallow-host-namespaces: uses the node's network.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: host-network
+  namespace: demo
+  labels:
+    app: web
+spec:
+  hostNetwork: true
+  containers:
+    - name: web
+      image: nginxinc/nginx-unprivileged:1.27 # runs as a non-root user (uid 101)
+      resources:
+        limits:
+          cpu: 100m
+          memory: 64Mi
