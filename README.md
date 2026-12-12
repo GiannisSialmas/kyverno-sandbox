@@ -20,7 +20,8 @@ Each step adds one concept, and leaves the repo working.
   <tr><td align="center">4</td><td align="center"><a href="#enforce">Enforce</a></td><td align="center">the same rules switched to Deny: bad pods are rejected</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/3">#3</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/16">#16</a></td></tr>
   <tr><td align="center">5</td><td align="center"><a href="#pod-security-baseline">Pod Security baseline</a></td><td align="center">the 12 baseline checks, from the Kyverno policy library</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/4">#4</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/17">#17</a></td></tr>
   <tr><td align="center">6</td><td align="center"><a href="#exceptions">Exceptions</a></td><td align="center">one workload allowed to skip one check, read-only</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/5">#5</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/18">#18</a></td></tr>
-  <tr><td align="center">7</td><td align="center">Changing resources</td><td align="center"><a href="#mutate-safe-defaults">Mutate</a></td><td align="center">safe security defaults, filled in when missing</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/6">#6</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/19">#19</a></td></tr>
+  <tr><td align="center">7</td><td align="center" valign="middle" rowspan="2">Changing resources</td><td align="center"><a href="#mutate-safe-defaults">Mutate</a></td><td align="center">safe security defaults, filled in when missing</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/6">#6</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/19">#19</a></td></tr>
+  <tr><td align="center">8</td><td align="center"><a href="#record-who-created-a-resource">Record who created a resource</a></td><td align="center">the creator, written into an annotation nobody can change</td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/issues/7">#7</a></td><td align="center"><a href="https://github.com/GiannisSialmas/kyverno-sandbox/pull/20">#20</a></td></tr>
 </table>
 
 ## What is Kyverno?
@@ -422,6 +423,53 @@ Things to know:
 
 The policy library's version of the security defaults:
 [`add-default-securitycontext`](https://github.com/kyverno/policies/tree/39ad3ce/other-mpol/add-default-securitycontext).
+
+## Record who created a resource
+
+Kubernetes doesn't store who created a resource, except in the API server's audit log (if that's
+turned on). But every admission request carries the caller's identity, so Kyverno can write it
+onto the resource. Two policies work together:
+
+| Policy | Does |
+|---|---|
+| [`add-created-by`](policies/mutate/add-created-by.yaml) (mutate) | on CREATE, sets the annotation `kyverno-sandbox/created-by` to the requesting user (`request.userInfo.username`) |
+| [`protect-created-by`](policies/protect-created-by.yaml) (validate) | on UPDATE, rejects any change to that annotation: adding, changing or removing it |
+
+The mutation alone isn't enough: it only runs on CREATE, so anyone allowed to update the
+resource could rewrite or delete the record a second later. The validating policy makes it
+tamper-proof. It rejects the change, with a clear message, instead of silently putting the old
+value back.
+
+```sh
+kubectl apply -R -f policies/
+kubectl apply -f examples/deployment-created-by.yaml   # its manifest claims "someone-else"
+kubectl get deployment created-by -n demo -o jsonpath='{.metadata.annotations.kyverno-sandbox/created-by}'
+```
+
+```text
+system:admin
+```
+
+That's k3d's admin user (`kubectl auth whoami` shows it). Then try to change the record:
+
+```sh
+kubectl annotate deployment created-by -n demo kyverno-sandbox/created-by=mallory --overwrite   # rejected
+kubectl annotate deployment created-by -n demo kyverno-sandbox/created-by-                     # rejected
+kubectl scale deployment created-by -n demo --replicas=2                                        # fine
+```
+
+Re-applying the example is rejected too: its manifest still says `someone-else`, and applying it
+would change the annotation.
+
+Design choices:
+
+- **An annotation, not a label.** Label values can't contain `:` or `@`, and real usernames do:
+  `system:admin`, `alice@example.com`, `system:serviceaccount:<namespace>:<name>`.
+- **Only resources people create directly** (Deployments, StatefulSets, DaemonSets, Jobs,
+  CronJobs, Services, ConfigMaps). Pods are created by controllers, so a pod would show e.g.
+  the ReplicaSet controller, not a person.
+- **With GitOps it records the tool.** If Argo CD or Flux applies everything, the annotation
+  names their service account. The person is then in the git history.
 
 ## Clean up
 

@@ -1,0 +1,41 @@
+# Records who created a resource, in the annotation kyverno-sandbox/created-by.
+# Kubernetes doesn't keep this anywhere except in audit logs (if those are turned on).
+#
+# An annotation, not a label: label values can't contain ':' or '@', and real usernames do
+# (system:admin, alice@example.com, system:serviceaccount:ns:name).
+# Only resources people create directly: pods would show the controller that made them
+# (e.g. the ReplicaSet controller), not a person.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-created-by
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs, cronjobs]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [services, configmaps]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]
+  mutations:
+    # Always set, even if the request already has a value: otherwise anyone could fake it.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {'kyverno-sandbox/created-by': request.userInfo.username}
+            }
+          }

@@ -1,0 +1,41 @@
+# Makes the annotation from add-created-by tamper-proof: an update may not add, change or remove
+# kyverno-sandbox/created-by. Only add-created-by sets it, once, when the resource is created.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: protect-created-by
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules: # the same kinds as add-created-by
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [jobs, cronjobs]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [services, configmaps]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]
+  variables:
+    - name: key
+      expression: "'kyverno-sandbox/created-by'"
+    - name: before # '' when there's no annotation
+      expression: >-
+        has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations
+          ? oldObject.metadata.annotations[variables.key] : ''
+    - name: after
+      expression: >-
+        has(object.metadata.annotations) && variables.key in object.metadata.annotations
+          ? object.metadata.annotations[variables.key] : ''
+  validations:
+    - expression: variables.after == variables.before
+      message: "The annotation kyverno-sandbox/created-by is set by Kyverno and can't be changed."
